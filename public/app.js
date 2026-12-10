@@ -44,7 +44,7 @@ function animate(now) {
   let target = 0, scale = 1, hue = 0;
   if (mode === "idle") { scale = 1 + Math.sin(t * 1.3) * 0.015; rot += 0.03; }
   else if (mode === "listening") { scale = 1 + Math.sin(t * 4) * 0.02 + micLevel * 0.1; target = 0.2 + micLevel * 0.8; rot += 0.1; }
-  else if (mode === "thinking") { rot += 2.2; scale = 1 + Math.sin(t * 6) * 0.02; target = 0.35; hue = -25 + Math.sin(t * 3) * 10; }
+  else if (mode === "thinking") { rot += 2.2; scale = 1 + Math.sin(t * 6) * 0.02 + absorb * 0.05; target = Math.min(1, 0.3 + absorb); hue = -25 + Math.sin(t * 3) * 10; }
   else if (mode === "speaking") {
     if (analyser) {
       analyser.getByteTimeDomainData(analyserData);
@@ -62,9 +62,131 @@ function animate(now) {
   core.style.setProperty("--scale", scale.toFixed(4));
   core.style.setProperty("--glow", level.toFixed(3));
   core.style.setProperty("--hue", hue.toFixed(1) + "deg");
+  drawLinks(now);
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+
+// ---------------- Conectores: mientras piensa, llegan datos, fotos y códigos por líneas hasta el núcleo ----------------
+const linksCanvas = $("links");
+const lctx = linksCanvas.getContext("2d");
+let links = [], packets = [], flashes = [], linksAlpha = 0, absorb = 0, lastLinks = 0, spawnAcc = 0, wasThinking = false;
+const CODIGOS = ["0x3F", "E12", "101", "FAAC", "C720", "24V", "IP54", "OK", "PDF", "IMG", "01", "LED", "Ω", "dB", "M8", "RX", "ERR", "§", "kW", "1102"];
+// Coordenadas normalizadas: 0..1 sobre el lienzo (que es un 24 % mayor que la escena); núcleo en el centro
+const C = 0.5, R_CORE = 0.172, R_OUT = 0.5;
+function crearLinks() {
+  links = [];
+  const n = 11;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.35;
+    const d = (Math.random() < 0.5 ? -1 : 1) * (0.12 + Math.random() * 0.25);
+    const rMid = 0.3 + Math.random() * 0.1;
+    const pt = (ang, r) => [C + Math.cos(ang) * r, C + Math.sin(ang) * r];
+    const pts = [pt(a + d, R_OUT - Math.random() * 0.06), pt(a + d, rMid), pt(a, R_CORE)];
+    const lens = [];
+    let total = 0;
+    for (let k = 1; k < pts.length; k++) { const l = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); lens.push(l); total += l; }
+    links.push({ pts, lens, total, color: Math.random() < 0.7 ? "92,200,255" : "255,154,60", lit: 0 });
+  }
+}
+function posEn(link, s) {
+  let d = s * link.total;
+  for (let k = 0; k < link.lens.length; k++) {
+    if (d <= link.lens[k] || k === link.lens.length - 1) {
+      const f = Math.min(1, d / link.lens[k]);
+      const [x0, y0] = link.pts[k], [x1, y1] = link.pts[k + 1];
+      return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f];
+    }
+    d -= link.lens[k];
+  }
+}
+function drawLinks(now) {
+  const dt = Math.min(0.05, (now - (lastLinks || now)) / 1000);
+  lastLinks = now;
+  const thinking = mode === "thinking";
+  if (thinking && !wasThinking) { crearLinks(); packets = []; }
+  wasThinking = thinking;
+  linksAlpha += ((thinking ? 1 : 0) - linksAlpha) * Math.min(1, dt * (thinking ? 3 : 2));
+  absorb *= Math.pow(0.15, dt);
+  if (linksAlpha < 0.01) { if (linksCanvas.width) { lctx.clearRect(0, 0, linksCanvas.width, linksCanvas.height); linksCanvas.width = 0; } return; }
+  // Tamaño real del lienzo (nítido en pantallas retina, máx. 2x para no cargar el móvil)
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.round(linksCanvas.clientWidth * dpr);
+  if (!W) return;
+  if (linksCanvas.width !== W) { linksCanvas.width = W; linksCanvas.height = W; }
+  const S = W;
+  lctx.clearRect(0, 0, S, S);
+  lctx.globalAlpha = linksAlpha;
+  lctx.lineCap = "round";
+  // Líneas con conectores en los extremos y el codo
+  for (const L of links) {
+    L.lit *= Math.pow(0.05, dt);
+    lctx.strokeStyle = `rgba(${L.color},${0.28 + L.lit * 0.6})`;
+    lctx.lineWidth = (0.9 + L.lit * 1.4) * dpr;
+    lctx.beginPath();
+    L.pts.forEach(([x, y], k) => (k ? lctx.lineTo(x * S, y * S) : lctx.moveTo(x * S, y * S)));
+    lctx.stroke();
+    lctx.fillStyle = `rgba(${L.color},.85)`;
+    const [x0, y0] = L.pts[0], [x1, y1] = L.pts[1];
+    lctx.beginPath(); lctx.arc(x0 * S, y0 * S, 2.2 * dpr, 0, 7); lctx.fill();
+    lctx.strokeStyle = `rgba(${L.color},.7)`; lctx.lineWidth = 1 * dpr;
+    lctx.beginPath(); lctx.arc(x1 * S, y1 * S, 2.6 * dpr, 0, 7); lctx.stroke();
+  }
+  // Nuevos paquetes (solo mientras piensa)
+  if (thinking && links.length) {
+    spawnAcc += dt * 7;
+    while (spawnAcc >= 1 && packets.length < 24) {
+      spawnAcc--;
+      const r = Math.random();
+      packets.push({ link: links[(Math.random() * links.length) | 0], s: 0, v: 0.45 + Math.random() * 0.5,
+        tipo: r < 0.45 ? "dato" : r < 0.75 ? "codigo" : "foto", txt: CODIGOS[(Math.random() * CODIGOS.length) | 0] });
+    }
+  }
+  lctx.textAlign = "center"; lctx.textBaseline = "middle";
+  lctx.font = `600 ${Math.round(7.5 * dpr)}px ui-monospace, Menlo, monospace`;
+  packets = packets.filter((p) => {
+    p.s += p.v * dt * (0.6 + p.s); // aceleran al acercarse al núcleo
+    if (p.s >= 1) {
+      p.link.lit = 1;
+      absorb = Math.min(0.7, absorb + 0.06);
+      flashes.push({ xy: p.link.pts[p.link.pts.length - 1], a: 1, color: p.link.color });
+      return false;
+    }
+    const [x, y] = posEn(p.link, p.s);
+    const X = x * S, Y = y * S, fade = Math.min(1, p.s * 6) * (1 - Math.max(0, p.s - 0.85) * 4);
+    const col = p.link.color;
+    lctx.globalAlpha = linksAlpha * fade;
+    // estela
+    const [tx, ty] = posEn(p.link, Math.max(0, p.s - 0.06));
+    const g = lctx.createLinearGradient(tx * S, ty * S, X, Y);
+    g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(1, `rgba(${col},.9)`);
+    lctx.strokeStyle = g; lctx.lineWidth = 2 * dpr;
+    lctx.beginPath(); lctx.moveTo(tx * S, ty * S); lctx.lineTo(X, Y); lctx.stroke();
+    if (p.tipo === "dato") {
+      lctx.fillStyle = "#fff"; lctx.shadowColor = `rgb(${col})`; lctx.shadowBlur = 8 * dpr;
+      lctx.beginPath(); lctx.arc(X, Y, 2 * dpr, 0, 7); lctx.fill(); lctx.shadowBlur = 0;
+    } else if (p.tipo === "foto") {
+      const w = 9 * dpr, h = 7 * dpr;
+      lctx.fillStyle = `rgba(${col},.25)`; lctx.strokeStyle = `rgba(${col},1)`; lctx.lineWidth = 1 * dpr;
+      lctx.fillRect(X - w / 2, Y - h / 2, w, h); lctx.strokeRect(X - w / 2, Y - h / 2, w, h);
+      lctx.beginPath(); lctx.moveTo(X - w / 2 + dpr, Y + h / 2 - dpr); lctx.lineTo(X - dpr, Y); lctx.lineTo(X + w / 2 - dpr, Y + h / 2 - dpr); lctx.stroke();
+    } else {
+      lctx.fillStyle = `rgba(${col},1)`; lctx.fillText(p.txt, X, Y - 6 * dpr);
+      lctx.beginPath(); lctx.arc(X, Y, 1.5 * dpr, 0, 7); lctx.fill();
+    }
+    return true;
+  });
+  // Destellos al absorber en el borde del núcleo
+  flashes = flashes.filter((f) => {
+    f.a -= dt * 2.5;
+    if (f.a <= 0) return false;
+    lctx.globalAlpha = linksAlpha * f.a;
+    lctx.strokeStyle = `rgba(${f.color},1)`; lctx.lineWidth = 1.5 * dpr;
+    lctx.beginPath(); lctx.arc(f.xy[0] * S, f.xy[1] * S, (1 - f.a) * 12 * dpr + 2 * dpr, 0, 7); lctx.stroke();
+    return true;
+  });
+  lctx.globalAlpha = 1;
+}
 
 // ---------------- Audio (voz de DAN) ----------------
 const player = new Audio();
