@@ -195,6 +195,7 @@ function addMessage(role, text, opts = {}) {
       `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">↗ ${escapeHtml(s.title || s.url)}</a>`).join("") + `</div>`;
   }
   div.innerHTML = html;
+  for (const pr of opts.presupuestos || []) div.appendChild(budgetCard(pr));
   if (role !== "user" && !opts.error) {
     const b = document.createElement("button");
     b.className = "replay";
@@ -207,13 +208,37 @@ function addMessage(role, text, opts = {}) {
   return div;
 }
 
+function budgetCard(pr) {
+  const c = document.createElement("div");
+  c.className = "budget";
+  const ok = /^Enviado/.test(pr.correo || "");
+  c.innerHTML = `<div class="b-title">📄 Presupuesto ${escapeHtml(pr.numero)} · ${escapeHtml(pr.empresa)}</div>
+    <div>Total: <b>${escapeHtml(pr.total)}</b>${pr.precios_pendientes ? ` · <span class="warn">${pr.precios_pendientes} precio(s) pendiente(s)</span>` : ""}</div>
+    <div class="${ok ? "ok" : "warn"}">${ok ? "✔ " : "⚠️ "}${escapeHtml(pr.correo || "")}</div>`;
+  if (pr.pdf) {
+    const b = document.createElement("button");
+    b.className = "replay";
+    b.textContent = "Ver PDF";
+    b.onclick = () => {
+      const bytes = Uint8Array.from(atob(pr.pdf), (ch) => ch.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      const a = document.createElement("a");
+      a.href = url; a.target = "_blank"; a.rel = "noopener"; a.download = `Presupuesto-${pr.numero}.pdf`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+    c.appendChild(b);
+  }
+  return c;
+}
+
 function renderHistory() {
   log.innerHTML = "";
   if (!history.length) {
     log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Enviar foto</b> o <b>Escribir</b>.</div>`;
     return;
   }
-  for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null });
+  for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null, presupuestos: m.presupuestos });
 }
 
 async function send(text) {
@@ -234,9 +259,10 @@ async function send(text) {
     const payload = { messages: history.map(({ role, content }) => ({ role, content })) };
     if (photo) payload.image = { media_type: photo.media_type, data: photo.data };
     const data = await api("/api/chat", payload);
-    history.push({ role: "assistant", content: data.text, sources: data.sources || [] });
+    const prs = data.presupuestos || [];
+    history.push({ role: "assistant", content: data.text, sources: data.sources || [], presupuestos: prs.map(({ pdf, ...r }) => r) });
     store.history = history;
-    addMessage("assistant", data.text, { sources: data.sources });
+    addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
     setMode("idle");
     speak(data.text);
   } catch (e) {

@@ -3,12 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "description": "D.A.N. (DOTICS AND NANS) - asistente técnico IA para técnicos de puertas automáticas",
+  "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.19.0"
+    "@anthropic-ai/sdk": "^1.19.0",
+    "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
     "wrangler": "^4.173.0"

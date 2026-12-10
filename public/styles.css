@@ -109,3 +109,6 @@ body.typing .stage { --stage: min(60vw, 26vh); }
   .stage { --stage: min(44vw, 72vh); }
   .log { height: 100%; }
 }
+.budget { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,154,60,.45); background: rgba(255,154,60,.08); font-size: 14px; }
+.budget .b-title { font-weight: 600; color: var(--orange); margin-bottom: 2px; }
+.budget .ok { color: #7dffb5; } .budget .warn { color: #ffb36b; }

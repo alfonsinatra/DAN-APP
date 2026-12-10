@@ -4,9 +4,10 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
+import { TOOL_PRESUPUESTO, crearPresupuesto } from "./presupuesto.js";
 
 const MAX_HISTORY = 20;
-const MAX_TEXT = 4000;
+const MAX_TEXT = 8000;
 const MAX_IMAGE_B64 = 6_000_000; // ~4.5 MB
 const TOKEN_DAYS = 30;
 
@@ -137,7 +138,10 @@ async function chat(request, env, user) {
       max_tokens: 8000,
       system,
       output_config: { effort: img ? "medium" : "low" },
-      tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } }],
+      tools: [
+        { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
+        TOOL_PRESUPUESTO,
+      ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       messages: history,
@@ -147,9 +151,10 @@ async function chat(request, env, user) {
   const texts = [];
   const cited = new Map();
   const found = new Map();
+  const presupuestos = [];
   let container;
   let resp;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 8; i++) {
     resp = await client.beta.messages.create(container ? { ...params, container } : params);
     for (const block of resp.content) {
       if (block.type === "text") {
@@ -159,18 +164,44 @@ async function chat(request, env, user) {
         for (const r of block.content) if (r.url) found.set(r.url, r.title || r.url);
       }
     }
-    if (resp.stop_reason !== "pause_turn") break;
     container = resp.container?.id || container;
-    params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }] };
+    if (resp.stop_reason === "pause_turn") {
+      params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }] };
+      continue;
+    }
+    if (resp.stop_reason !== "tool_use") break;
+    // DAN ha pedido crear un presupuesto: lo hace el código (cálculos, PDF y correo)
+    const results = [];
+    for (const block of resp.content) {
+      if (block.type !== "tool_use") continue;
+      if (block.name !== TOOL_PRESUPUESTO.name) {
+        results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Herramienta desconocida" });
+        continue;
+      }
+      try {
+        const out = await crearPresupuesto(env, block.input, user);
+        if (out.error) {
+          results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
+        } else {
+          presupuestos.push({ ...out.resultado, pdf: out.pdfB64 });
+          results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        }
+      } catch (e) {
+        console.error("Presupuesto", e?.stack || e);
+        results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Error interno al generar el presupuesto." });
+      }
+    }
+    texts.push("\n\n");
+    params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }, { role: "user", content: results }] };
   }
 
   if (resp.stop_reason === "refusal") return json({ text: "No puedo ayudar con esa petición. Prueba a reformularla.", sources: [], model: params.model });
-  let text = texts.join("").trim();
+  let text = texts.join("").replace(/\n{3,}/g, "\n\n").trim();
   if (!text) text = "No he podido generar una respuesta. Prueba de nuevo.";
   if (resp.stop_reason === "max_tokens") text += "\n\n(Respuesta cortada por longitud. Pídeme que continúe.)";
 
   const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
-  return json({ text, sources, model: resp.model || params.model });
+  return json({ text, sources, presupuestos, model: resp.model || params.model });
 }
 
 function friendlyError(err) {

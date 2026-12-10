@@ -17,8 +17,17 @@ DAN_VOICE = "es-MX-JorgeNeural"
 DAN_PITCH = "-8Hz"
 MODEL_MAIN = "claude-sonnet-5-5"
 MODEL_FAST = "claude-haiku-5-5"
+# Correo(s) que reciben los presupuestos para revisión (separa varios con comas)
+REVIEW_EMAIL = "adm@dotics.es"
+# Remitente. Con onboarding@resend.dev solo se puede enviar al correo con el que se creó la cuenta de Resend.
+MAIL_FROM = "DAN <onboarding@resend.dev>"
+
+# Almacén para la numeración correlativa de presupuestos (Cloudflare lo crea solo al publicar)
+[[kv_namespaces]]
+binding = "DAN_KV"
 
 # SECRETOS (se ponen en el panel de Cloudflare, nunca aquí):
 #   ANTHROPIC_API_KEY  -> clave del API de Anthropic
 #   AZURE_SPEECH_KEY   -> clave de Azure Speech (voz)
+#   RESEND_API_KEY     -> clave de Resend (envío de presupuestos por correo)
 #   TECNICOS           -> lista de técnicos y códigos, ej:  Alfonso:1234, Mireya:5678
