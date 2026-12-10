@@ -220,7 +220,8 @@ function budgetCard(pr) {
   const ok = /^Enviado/.test(pr.correo || "");
   c.innerHTML = `<div class="b-title">📄 ${escapeHtml(pr.tipo || "Presupuesto")} ${escapeHtml(pr.numero)} · ${escapeHtml(pr.empresa)}</div>
     <div>${pr.tipo ? "" : "Total: "}<b>${escapeHtml(pr.total)}</b>${pr.precios_pendientes ? ` · <span class="warn">${pr.precios_pendientes} precio(s) pendiente(s)</span>` : ""}</div>
-    <div class="${ok ? "ok" : "warn"}">${ok ? "✔ " : "⚠️ "}${escapeHtml(pr.correo || "")}</div>`;
+    <div class="${ok ? "ok" : "warn"}">${ok ? "✔ " : "⚠️ "}${escapeHtml(pr.correo || "")}</div>
+    ${pr.driveUrl ? `<div class="ok">✔ <a href="${escapeHtml(pr.driveUrl)}" target="_blank" rel="noopener">Guardado en Drive</a></div>` : pr.drive && /^Guardado/.test(pr.drive) ? `<div class="ok">✔ ${escapeHtml(pr.drive)}</div>` : ""}`;
   if (pr.pdf) {
     const b = document.createElement("button");
     b.className = "replay";
@@ -572,7 +573,7 @@ $("btnParteEnviar").onclick = async () => {
     history.push({ role: "assistant", content: txt });
     store.history = history;
     const div = addMessage("assistant", txt);
-    div.insertBefore(budgetCard({ numero: data.numero, empresa: parteActual.empresa, total: `${parteFotos.length} fotos · firmado`, correo: data.correo, pdf: data.pdf, tipo: "Parte" }), div.querySelector(".replay"));
+    div.insertBefore(budgetCard({ numero: data.numero, empresa: parteActual.empresa, total: `${parteFotos.length} fotos · firmado`, correo: data.correo, pdf: data.pdf, tipo: "Parte", driveUrl: data.drive }), div.querySelector(".replay"));
     setMode("idle");
     speak(txt);
   } catch (e) {

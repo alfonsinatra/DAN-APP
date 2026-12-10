@@ -2,6 +2,7 @@
 // y aquí se genera el PDF y se envía por correo a revisión.
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { EMPRESAS } from "./empresas.js";
+import { guardarEnDrive } from "./drive.js";
 
 export const TOOL_PARTE = {
   name: "preparar_parte",
@@ -244,6 +245,8 @@ export async function finalizarParte(env, body, tecnico) {
   const fecha = now.toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const pdf = await generarPartePDF({ parte: p, numero, fecha, fotos, firma: { ...firma, fecha } });
 
+  const pdfB64 = toB64(pdf);
+  const drive = await guardarEnDrive(env, { tipo: "parte", empresa: p.empresa, nombre: `Parte-${numero}-${p.cliente}.pdf`, pdfB64 });
   const to = (env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
   let correo;
   if (!env.RESEND_API_KEY || !to.length) correo = "NO enviado: correo no configurado (falta RESEND_API_KEY)";
@@ -253,7 +256,8 @@ export async function finalizarParte(env, body, tecnico) {
 <p>Cliente: <b>${esc(p.cliente)}</b><br>Dirección: ${esc(p.direccion_servicio)}, ${esc(p.localidad)}<br>Equipo: ${esc(p.equipo)}<br>
 Tipo: ${esc(p.tipo_servicio)} · Estado: <b>${esc(p.estado)}</b><br>Técnicos: ${esc(p.tecnicos.join(", "))} · Horas totales: ${esc(fmtNum(p.horas_totales))}</p>
 <p><b>Avería:</b> ${esc(p.averia)}<br><b>Trabajo realizado:</b> ${esc(p.trabajo_realizado)}</p>
-<p>Firmado por el cliente: ${esc(firma.nombre || "(sin nombre)")} · ${esc(fecha)}. Fotos: ${fotos.length}. PDF adjunto.</p>`;
+<p>Firmado por el cliente: ${esc(firma.nombre || "(sin nombre)")} · ${esc(fecha)}. Fotos: ${fotos.length}. PDF adjunto.</p>
+${drive.ok ? `<p>Guardado en Drive: <a href="${esc(drive.url)}">${esc(drive.url)}</a></p>` : ""}`;
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
@@ -262,11 +266,11 @@ Tipo: ${esc(p.tipo_servicio)} · Estado: <b>${esc(p.estado)}</b><br>Técnicos: $
         to,
         subject: `[PARTE] ${numero} · ${p.cliente} · ${p.estado}`,
         html,
-        attachments: [{ filename: `Parte-${numero}.pdf`, content: toB64(pdf) }],
+        attachments: [{ filename: `Parte-${numero}.pdf`, content: pdfB64 }],
       }),
     });
     if (r.ok) correo = `Enviado a ${to.join(", ")}`;
     else { console.error("Resend parte", r.status, await r.text().catch(() => "")); correo = `NO enviado: el servicio de correo respondió ${r.status}`; }
   }
-  return { status: 200, numero, correo, pdf: toB64(pdf) };
+  return { status: 200, numero, correo, drive: drive.ok ? drive.url : null, pdf: pdfB64 };
 }

@@ -30,4 +30,6 @@ binding = "DAN_KV"
 #   ANTHROPIC_API_KEY  -> clave del API de Anthropic
 #   AZURE_SPEECH_KEY   -> clave de Azure Speech (voz)
 #   RESEND_API_KEY     -> clave de Resend (envío de presupuestos por correo)
+#   DRIVE_WEBHOOK_URL  -> URL del Apps Script que guarda los PDF en Google Drive (google-drive/apps-script.gs)
+#   DRIVE_TOKEN        -> la clave secreta inventada que pusiste en ese Apps Script
 #   TECNICOS           -> lista de técnicos y códigos, ej:  Alfonso:1234, Mireya:5678

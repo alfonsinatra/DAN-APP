@@ -1,6 +1,7 @@
 // Presupuestos: cálculo (siempre en código, en céntimos), PDF y envío a revisión por correo.
 import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
 import { EMPRESAS } from "./empresas.js";
+import { guardarEnDrive } from "./drive.js";
 
 const IVA = 21;
 
@@ -522,7 +523,7 @@ function toB64(bytes) {
   return btoa(s);
 }
 
-export async function enviarRevision(env, { numero, empresa, input, calc, pdfBytes, tecnico }) {
+export async function enviarRevision(env, { numero, empresa, input, calc, pdfBytes, tecnico, driveUrl }) {
   const to = (env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!env.RESEND_API_KEY || !to.length) return { ok: false, motivo: "Correo no configurado (faltan RESEND_API_KEY o REVIEW_EMAIL en Cloudflare)" };
   const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
@@ -532,7 +533,8 @@ export async function enviarRevision(env, { numero, empresa, input, calc, pdfByt
 <p>Empresa: <b>${esc(empresa)}</b><br>Número (borrador): <b>${esc(numero)}</b><br>Cliente: <b>${esc(input.cliente?.nombre || "PENDIENTE")}</b><br>Trabajo: ${esc(input.titulo)}</p>
 <table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr><th>Ref.</th><th>Nombre</th><th>Precio</th><th>Dto.</th><th>Uds.</th><th>Subtotal</th></tr>${filas}</table>
 <p>Base: ${eur(calc.baseC)} € · ${calc.ivaC ? `IVA ${calc.iva}%: ${eur(calc.ivaC)} €` : "IVA no incluido"} · <b>Total: ${eur(calc.totalC)} €</b></p>
-${calc.pendientes ? `<p style="color:#c00"><b>Atención: faltan ${calc.pendientes} precio(s). El total es provisional.</b></p>` : ""}`;
+${calc.pendientes ? `<p style="color:#c00"><b>Atención: faltan ${calc.pendientes} precio(s). El total es provisional.</b></p>` : ""}
+${driveUrl ? `<p>Guardado en Drive: <a href="${esc(driveUrl)}">${esc(driveUrl)}</a></p>` : ""}`;
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
@@ -566,7 +568,9 @@ export async function crearPresupuesto(env, input, tecnico) {
   const numero = await siguienteNumero(env, input.empresa);
   const fecha = new Date().toLocaleDateString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", year: "numeric" });
   const pdfBytes = await generarPDF({ empresa: input.empresa, numero, fecha, input, calc });
-  const envio = await enviarRevision(env, { numero, empresa: input.empresa, input, calc, pdfBytes, tecnico });
+  const pdfB64 = toB64(pdfBytes);
+  const drive = await guardarEnDrive(env, { tipo: "presupuesto", empresa: input.empresa, nombre: `Presupuesto-${numero}-${input.cliente?.nombre || "cliente"}.pdf`, pdfB64 });
+  const envio = await enviarRevision(env, { numero, empresa: input.empresa, input, calc, pdfBytes, tecnico, driveUrl: drive.ok ? drive.url : null });
   return {
     resultado: {
       numero,
@@ -576,7 +580,8 @@ export async function crearPresupuesto(env, input, tecnico) {
       total: eur(calc.totalC) + " €" + (sinIva ? " sin IVA" : ""),
       precios_pendientes: calc.pendientes,
       correo: envio.ok ? `Enviado a revisión a ${envio.destino}` : `NO enviado: ${envio.motivo}`,
+      drive: drive.ok ? "Guardado en Google Drive" : `No guardado en Drive (${drive.motivo})`,
     },
-    pdfB64: toB64(pdfBytes),
+    pdfB64,
   };
 }
