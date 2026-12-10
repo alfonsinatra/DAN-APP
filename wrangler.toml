@@ -24,6 +24,10 @@ REVIEW_EMAIL = "adm@dotics.es"
 # Remitente. Con onboarding@resend.dev solo se puede enviar al correo con el que se creó la cuenta de Resend.
 MAIL_FROM = "DAN <onboarding@resend.dev>"
 
+# Workers AI: transcripción de voz (Whisper), funciona igual en iPhone y Android
+[ai]
+binding = "AI"
+
 # Almacén para la numeración correlativa de presupuestos (Cloudflare lo crea solo al publicar)
 [[kv_namespaces]]
 binding = "DAN_KV"

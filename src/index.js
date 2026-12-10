@@ -23,6 +23,7 @@ export default {
       if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY });
       if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
       if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
+      if (url.pathname === "/api/stt" && request.method === "POST") return await stt(request, env);
       if (url.pathname === "/api/parte" && request.method === "POST") {
         const out = await finalizarParte(env, await request.json().catch(() => null), user);
         return json(out.status === 200 ? out : { error: out.error }, out.status);
@@ -229,6 +230,27 @@ function friendlyError(err) {
   if (s === 429) return "Demasiadas peticiones seguidas. Espera unos segundos.";
   if (s === 529 || s === 503) return "El servicio de IA está saturado. Prueba en un momento.";
   return "Error del servidor. Prueba de nuevo.";
+}
+
+// ---------- Dictado (Whisper en Cloudflare Workers AI) ----------
+
+// Frases que Whisper a veces "inventa" con silencio o ruido
+const ALUCINACIONES = [/amara\.org/i, /subt[ií]tulos/i, /^gracias por ver/i, /suscr[ií]bete/i, /^\W*$/];
+
+async function stt(request, env) {
+  if (!env.AI) return json({ error: "Dictado no disponible" }, 501);
+  const { audio } = await request.json().catch(() => ({}));
+  if (typeof audio !== "string" || audio.length < 1000 || audio.length > 4_000_000) return json({ error: "Audio no válido" }, 400);
+  const out = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+    audio,
+    language: "es",
+    vad_filter: true,
+    condition_on_previous_text: false,
+    initial_prompt: "Técnico de puertas automáticas hablando con DAN: FAAC, CLEMSA, cuadro de maniobra, fotocélulas, cremallera, presupuesto, parte de trabajo, DOTICS, NANS.",
+  });
+  let text = String(out?.text || "").trim();
+  if (ALUCINACIONES.some((r) => r.test(text))) text = "";
+  return json({ text });
 }
 
 // ---------- Voz (Azure Speech) ----------

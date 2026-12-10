@@ -42,7 +42,7 @@ function animate(now) {
   const t = (now - t0) / 1000;
   let target = 0, scale = 1, hue = 0;
   if (mode === "idle") { scale = 1 + Math.sin(t * 1.3) * 0.015; rot += 0.03; }
-  else if (mode === "listening") { scale = 1 + Math.sin(t * 4) * 0.025; target = 0.25; rot += 0.1; }
+  else if (mode === "listening") { scale = 1 + Math.sin(t * 4) * 0.02 + micLevel * 0.1; target = 0.2 + micLevel * 0.8; rot += 0.1; }
   else if (mode === "thinking") { rot += 2.2; scale = 1 + Math.sin(t * 6) * 0.02; target = 0.35; hue = -25 + Math.sin(t * 3) * 10; }
   else if (mode === "speaking") {
     if (analyser) {
@@ -70,10 +70,13 @@ const player = new Audio();
 player.preload = "auto";
 let audioUnlocked = false;
 
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 function unlockAudio() {
   // iOS/Android necesitan un toque del usuario para permitir el sonido
   if (audioUnlocked) return;
   audioUnlocked = true;
+  if (IS_IOS) return; // en iPhone el analizador de audio bloquea luego el micrófono: allí la esfera late de forma simulada
   try {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const src = audioCtx.createMediaElementSource(player);
@@ -141,8 +144,9 @@ async function speak(text) {
       if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
       player.src = URL.createObjectURL(blob);
       if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
+      if (!analyser) fakeSpeech = true;
       setMode("speaking");
-      player.onended = () => { setMode("idle"); onSpeechDone(); };
+      player.onended = () => { fakeSpeech = false; setMode("idle"); onSpeechDone(); };
       await player.play();
       return;
     } catch (e) {
@@ -434,12 +438,118 @@ function voiceFallback(msg) {
 
 $("btnTalk").onclick = () => startListening(false);
 
+// ---- Dictado grabando audio y transcribiendo en el servidor (Whisper). Funciona igual en iPhone y Android.
+let useWhisper = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+let recSession = null;
+let micLevel = 0;
+
+function encodeWav(chunks, inRate, outRate = 16000) {
+  let len = 0; for (const c of chunks) len += c.length;
+  const data = new Float32Array(len); let o = 0; for (const c of chunks) { data.set(c, o); o += c.length; }
+  const ratio = inRate / outRate, n = Math.floor(len / ratio);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const ws = (off, str) => { for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i)); };
+  ws(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); ws(8, "WAVE"); ws(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    // media simple de las muestras que caen en cada hueco (filtro anti-aliasing básico)
+    const a = Math.floor(i * ratio), b = Math.min(len, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let k = a; k < b; k++) sum += data[k];
+    const x = Math.max(-1, Math.min(1, sum / Math.max(1, b - a)));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Uint8Array(buf);
+}
+
+function bytesToB64(bytes) {
+  let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function recordWhisper(auto) {
+  stopSpeaking();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    if (!auto) voiceFallback("No tengo permiso para usar el micrófono. Actívalo en los ajustes.");
+    return;
+  }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try { await ctx.resume(); } catch {}
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  const t0 = performance.now();
+  let noise = 0.01, spoke = false, lastVoice = t0, done = false;
+  const sess = { stop: null };
+  recSession = sess;
+  listening = true; setMode("listening"); $("btnTalk").classList.add("active"); talkLabel("Parar");
+  stateLabel.textContent = "ESCUCHANDO… (pulsa Parar al terminar)";
+
+  const finish = async (send) => {
+    if (done) return; done = true;
+    try { proc.disconnect(); src.disconnect(); } catch {}
+    stream.getTracks().forEach((t) => t.stop()); // suelta el micrófono
+    try { await ctx.close(); } catch {}
+    recSession = null; micLevel = 0;
+    resetTalk();
+    if (!send || !spoke) { if (!auto && !spoke) addMessage("assistant", "No te he oído. Pulsa Hablar y prueba otra vez.", { error: true }); return; }
+    setMode("thinking"); stateLabel.textContent = "TRANSCRIBIENDO…";
+    try {
+      const r = await api("/api/stt", { audio: bytesToB64(encodeWav(chunks, ctx.sampleRate)) }, true);
+      if (!r.ok) {
+        // si el dictado del servidor falla, pasamos al del navegador
+        useWhisper = false; setMode("idle");
+        voiceFallback(`El dictado del servidor ha fallado (${r.status}). Vuelve a pulsar Hablar.`);
+        return;
+      }
+      const d = await r.json().catch(() => ({}));
+      setMode("idle");
+      const t = String(d.text || "").trim();
+      if (!t && !pendingPhoto) { addMessage("assistant", "No te he entendido. Pulsa Hablar y repite, por favor.", { error: true }); return; }
+      send && sendText(t);
+    } catch (e) {
+      setMode("idle");
+      addMessage("assistant", "⚠️ Error al transcribir: " + e.message, { error: true });
+    }
+  };
+  sess.stop = () => finish(true);
+
+  proc.onaudioprocess = (ev) => {
+    if (done) return;
+    const x = ev.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(x));
+    let sum = 0; for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+    const rms = Math.sqrt(sum / x.length);
+    micLevel = Math.min(1, rms * 8);
+    const now = performance.now();
+    if (now - t0 < 400) { noise = Math.max(noise, rms); return; }       // medir ruido de fondo
+    if (rms > Math.max(0.02, noise * 2.5)) { spoke = true; lastVoice = now; }
+    if (spoke && now - lastVoice > 1500) finish(true);                   // 1,5 s de silencio tras hablar
+    else if (!spoke && now - t0 > 8000) finish(false);                   // nadie habla
+    else if (now - t0 > 60000) finish(true);                             // máximo 1 minuto
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+}
+
+function sendText(t) {
+  send(t);
+  if (!pendingPhoto) closeCompose();
+}
+
 let starting = false;
 async function startListening(auto) {
-  if (listening) { if (!auto) { try { rec && rec.stop(); } catch {} } return; }
+  if (listening) {
+    if (!auto) { if (recSession) recSession.stop(); else { try { rec && rec.stop(); } catch {} } }
+    return;
+  }
   if (busy || starting) return;
   starting = true;
-  try { await openMic(auto); } finally { starting = false; }
+  try { if (useWhisper) await recordWhisper(auto); else await openMic(auto); } finally { starting = false; }
 }
 
 async function openMic(auto) {
