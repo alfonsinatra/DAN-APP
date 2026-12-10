@@ -31,6 +31,7 @@ let analyser = null, analyserData = null, audioCtx = null, fakeSpeech = false;
 
 function setMode(m) {
   mode = m;
+  if (m === "listening" || m === "thinking") document.body.classList.remove("reading");
   const sb = document.getElementById("btnStopVoice");
   if (sb) sb.classList.toggle("hidden", m !== "speaking");
   stage.className = "stage " + m;
@@ -229,7 +230,8 @@ function addMessage(role, text, opts = {}) {
     div.appendChild(b);
   }
   log.appendChild(div);
-  document.body.classList.add("chatting");
+  // Al llegar la respuesta de DAN, el núcleo se hace pequeño y el texto grande; con una consulta nueva vuelve a ser grande
+  document.body.classList.toggle("reading", role !== "user");
   // Las respuestas de DAN se muestran desde el principio; lo del técnico, abajo del todo
   requestAnimationFrame(() => {
     if (role === "user" || opts.toBottom) log.scrollTop = log.scrollHeight;
@@ -265,7 +267,7 @@ function budgetCard(pr) {
 
 function renderHistory() {
   log.innerHTML = "";
-  document.body.classList.toggle("chatting", history.length > 0);
+  document.body.classList.toggle("reading", history.length > 0 && history.at(-1).role === "assistant");
   if (!history.length) {
     log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Enviar foto</b> o <b>Escribir</b>.</div>`;
     return;
@@ -340,6 +342,7 @@ function maybeQuickReplies(text) {
 // ---------------- Escribir ----------------
 const compose = $("compose"), textInput = $("textInput");
 function openCompose(focus = true) {
+  document.body.classList.remove("reading");
   compose.classList.remove("hidden");
   document.body.classList.add("typing");
   $("btnWrite").classList.add("active");
