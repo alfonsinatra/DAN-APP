@@ -124,9 +124,11 @@ function dibujarPanel(p, S, t, dpr) {
   const aLinea = t > fin ? Math.max(0, 1 - (t - fin) * 4) : 1;
   if (aLinea <= 0) return false;
   lctx.globalAlpha = linksAlpha * aLinea;
-  lctx.strokeStyle = `rgba(${col},.55)`; lctx.lineWidth = 1 * dpr;
+  lctx.strokeStyle = `rgba(${col},.9)`; lctx.lineWidth = 1.4 * dpr;
+  lctx.shadowColor = `rgb(${col})`; lctx.shadowBlur = 8 * dpr;
   const mx = p.ex + (p.ax - p.ex) * kLinea, my = p.ey + (p.ay - p.ey) * kLinea;
   lctx.beginPath(); lctx.moveTo(p.ex * S, p.ey * S); lctx.lineTo(mx * S, my * S); lctx.stroke();
+  lctx.shadowBlur = 0;
   lctx.fillStyle = `rgba(${col},.9)`;
   lctx.beginPath(); lctx.arc(p.ex * S, p.ey * S, 2 * dpr, 0, 7); lctx.fill();
   if (kLinea >= 1) { lctx.beginPath(); lctx.arc(p.ax * S, p.ay * S, 2.4 * dpr, 0, 7); lctx.fill(); }
@@ -140,9 +142,28 @@ function dibujarPanel(p, S, t, dpr) {
     const w = PW * S * (t >= tCerrar ? e : 1), h = PH * S * e;
     const cx = (t >= tCerrar ? p.ax + (p.cx - p.ax) * e : p.cx) * S, cy = (t >= tCerrar ? p.ay + (p.cy - p.ay) * e : p.cy) * S;
     const x = cx - w / 2, y = cy - h / 2;
-    lctx.fillStyle = "rgba(4,14,28,.86)"; lctx.fillRect(x, y, w, h);
-    lctx.strokeStyle = `rgba(${col},.35)`; lctx.lineWidth = 0.8 * dpr; lctx.strokeRect(x, y, w, h);
-    lctx.strokeStyle = `rgba(${col},1)`; lctx.lineWidth = 1.4 * dpr; esquinas(x, y, w, h, 6 * dpr);
+    // haz de luz que proyecta el panel desde el núcleo (holograma)
+    const lado = Math.abs(p.cx - C) > 0.25;
+    const ox = p.ex * S, oy = p.ey * S;
+    const [b1, b2] = lado
+      ? (p.cx < C ? [[x + w, y], [x + w, y + h]] : [[x, y], [x, y + h]])
+      : (p.cy < C ? [[x, y + h], [x + w, y + h]] : [[x, y], [x + w, y]]);
+    const gb = lctx.createLinearGradient(ox, oy, (b1[0] + b2[0]) / 2, (b1[1] + b2[1]) / 2);
+    gb.addColorStop(0, `rgba(${col},.45)`); gb.addColorStop(1, `rgba(${col},.06)`);
+    lctx.fillStyle = gb;
+    lctx.beginPath(); lctx.moveTo(ox, oy); lctx.lineTo(b1[0], b1[1]); lctx.lineTo(b2[0], b2[1]); lctx.closePath(); lctx.fill();
+    lctx.strokeStyle = `rgba(${col},.35)`; lctx.lineWidth = 0.7 * dpr;
+    lctx.beginPath(); lctx.moveTo(b1[0], b1[1]); lctx.lineTo(ox, oy); lctx.lineTo(b2[0], b2[1]); lctx.stroke();
+    // panel holográfico: fondo translúcido del color, líneas de barrido y borde de neón
+    const gf = lctx.createLinearGradient(0, y, 0, y + h);
+    gf.addColorStop(0, `rgba(${col},.22)`); gf.addColorStop(1, `rgba(${col},.08)`);
+    lctx.fillStyle = gf; lctx.fillRect(x, y, w, h);
+    lctx.fillStyle = `rgba(${col},.07)`;
+    for (let yy = y + ((t * 20 * dpr) % (4 * dpr)); yy < y + h; yy += 4 * dpr) lctx.fillRect(x, yy, w, 1 * dpr);
+    lctx.shadowColor = `rgb(${col})`; lctx.shadowBlur = 10 * dpr;
+    lctx.strokeStyle = `rgba(${col},.9)`; lctx.lineWidth = 1.2 * dpr; lctx.strokeRect(x, y, w, h);
+    lctx.strokeStyle = "rgba(255,255,255,.95)"; lctx.lineWidth = 1.6 * dpr; esquinas(x, y, w, h, 7 * dpr);
+    lctx.shadowBlur = 0;
     if (k >= 1) dibujarContenido(p, x, y, w, h, t - T_LINEA - T_ABRIR, dpr, col);
   }
   // al cerrarse, el contenido viaja como un destello hasta el núcleo
@@ -165,8 +186,9 @@ function dibujarContenido(p, x, y, w, h, tc, dpr, col) {
   lctx.save();
   lctx.beginPath(); lctx.rect(x, y, w, h); lctx.clip();
   // cabecera
-  lctx.fillStyle = `rgba(${col},.22)`; lctx.fillRect(x, y, w, fs * 1.6);
-  lctx.fillStyle = `rgba(${col},1)`; lctx.font = `700 ${fs}px ui-monospace, Menlo, monospace`;
+  lctx.fillStyle = `rgba(${col},.35)`; lctx.fillRect(x, y, w, fs * 1.6);
+  lctx.shadowColor = `rgb(${col})`; lctx.shadowBlur = 6 * dpr;
+  lctx.fillStyle = "#fff"; lctx.font = `700 ${fs}px ui-monospace, Menlo, monospace`;
   lctx.textAlign = "left"; lctx.textBaseline = "middle";
   lctx.fillText(p.cont.titulo, x + fs * 0.6, y + fs * 0.85);
   const parpadeo = Math.sin(tc * 12) > 0;
@@ -198,7 +220,7 @@ function dibujarContenido(p, x, y, w, h, tc, dpr, col) {
     lctx.beginPath(); lctx.arc(left + dw * 0.5, top + dh * 0.45, dw * 0.16, 0, 7); lctx.stroke();
     const n = Math.min(6, Math.floor(tc * 4));
     for (let i = 0; i < n; i++) {
-      lctx.fillStyle = i === 0 ? `rgba(${col},.9)` : "rgba(200,230,255,.45)";
+      lctx.fillStyle = i === 0 ? `rgba(${col},.9)` : `rgba(${col},.55)`;
       lctx.fillRect(left + dw + fs * 0.7, top - fs * 0.3 + i * lh * 0.8, (ancho - dw - fs) * (i === 0 ? 0.7 : 0.55 + ((i * 37) % 40) / 100), fs * 0.45);
     }
     // línea de lectura
@@ -216,7 +238,7 @@ function dibujarContenido(p, x, y, w, h, tc, dpr, col) {
       for (let i = 0; i < n; i++) {
         const yy = top + fs * 1.9 + i * lh;
         lctx.fillStyle = "#7dffb5"; lctx.fillRect(left, yy - fs * 0.25, fs * 0.5, fs * 0.5);
-        lctx.fillStyle = "rgba(200,230,255,.5)"; lctx.fillRect(left + fs, yy - fs * 0.2, ancho * (0.75 - i * 0.12), fs * 0.4);
+        lctx.fillStyle = `rgba(${col},.6)`; lctx.fillRect(left + fs, yy - fs * 0.2, ancho * (0.75 - i * 0.12), fs * 0.4);
       }
     }
   } else if (tipo === "foto") {
