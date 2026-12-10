@@ -382,7 +382,13 @@ $("btnPhoto").onclick = () => $("fileInput").click();
 $("fileInput").onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = "";
-  if (!file) return;
+  if (file) await usePhoto(file);
+};
+
+// Foto para una consulta (o para el parte si está abierto). Sirve para cámara, galería, archivo, arrastrar o pegar.
+async function usePhoto(file) {
+  if (!file || !/^image\//.test(file.type)) return;
+  if (!$("partePanel").classList.contains("hidden")) return addParteFoto(file);
   try {
     pendingPhoto = await resizeImage(file, 1568, 0.85);
     $("photoPreview").src = pendingPhoto.url;
@@ -392,7 +398,27 @@ $("fileInput").onchange = async (e) => {
   } catch {
     addMessage("assistant", "⚠️ No he podido leer la foto.", { error: true });
   }
-};
+}
+
+// PC: pegar con Ctrl+V una captura o una foto copiada (por ejemplo de WhatsApp Web)
+document.addEventListener("paste", (e) => {
+  const items = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith("image/"));
+  if (!items.length) return;
+  e.preventDefault();
+  for (const it of items.slice(0, $("partePanel").classList.contains("hidden") ? 1 : 8)) usePhoto(it.getAsFile());
+});
+
+// PC: arrastrar y soltar fotos sobre la app
+let dragDepth = 0;
+document.addEventListener("dragenter", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { dragDepth++; $("dropHint").classList.remove("hidden"); } });
+document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("dropHint").classList.add("hidden"); } });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0; $("dropHint").classList.add("hidden");
+  const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+  for (const f of files.slice(0, $("partePanel").classList.contains("hidden") ? 1 : 8)) usePhoto(f);
+});
 $("photoRemove").onclick = () => { clearPhoto(); closeCompose(); };
 function clearPhoto() {
   pendingPhoto = null;
@@ -661,13 +687,15 @@ function renderFotos() {
 
 $("btnParteFoto").onclick = () => $("parteFotoInput").click();
 $("parteFotoInput").onchange = async (e) => {
-  const file = e.target.files && e.target.files[0];
+  const files = [...(e.target.files || [])];
   e.target.value = "";
-  if (!file) return;
+  for (const f of files) await addParteFoto(f);
+};
+async function addParteFoto(file) {
   if (parteFotos.length >= 8) { $("parteError").textContent = "Máximo 8 fotos."; return; }
   try { parteFotos.push(await resizeImage(file, 1280, 0.8)); renderFotos(); }
   catch { $("parteError").textContent = "No he podido leer la foto."; }
-};
+}
 
 // Firma en pantalla
 const firmaCanvas = $("firma");

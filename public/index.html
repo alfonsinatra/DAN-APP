@@ -66,18 +66,19 @@
       <button id="btnWrite" class="btn action"><span class="ico">⌨️</span><span>Escribir</span></button>
       <button id="btnParte" class="btn action"><span class="ico">📋</span><span>Parte</span></button>
     </div>
-    <input id="fileInput" type="file" accept="image/*" capture="environment" hidden>
-    <input id="parteFotoInput" type="file" accept="image/*" capture="environment" hidden>
+    <input id="fileInput" type="file" accept="image/*" hidden>
+    <input id="parteFotoInput" type="file" accept="image/*" multiple hidden>
   </footer>
 
   <!-- Cierre del parte: fotos + firma -->
+  <div id="dropHint" class="drop-hint hidden">Suelta aquí la foto para DAN</div>
   <div id="partePanel" class="overlay sheet hidden">
     <div class="sheet-box">
       <h2>📋 Parte de trabajo</h2>
       <div id="parteResumen" class="parte-resumen"></div>
       <h3>1. Fotos <span id="fotoCount" class="muted">(0 de mínimo 2)</span></h3>
       <div id="parteFotos" class="parte-fotos"></div>
-      <button id="btnParteFoto" class="btn action wide"><span class="ico">📷</span><span>Hacer foto</span></button>
+      <button id="btnParteFoto" class="btn action wide"><span class="ico">📷</span><span>Hacer foto o elegir de la galería</span></button>
       <h3>2. Firma del cliente</h3>
       <canvas id="firma" class="firma"></canvas>
       <div class="firma-row">
