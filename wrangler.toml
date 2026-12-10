@@ -3,6 +3,8 @@ name = "dan-app"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
+# No borrar las variables añadidas a mano en el panel de Cloudflare al publicar
+keep_vars = true
 
 [assets]
 directory = "./public"
