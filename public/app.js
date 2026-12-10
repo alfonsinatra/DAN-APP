@@ -378,7 +378,7 @@ function autoGrow() { textInput.style.height = "auto"; textInput.style.height = 
 textInput.addEventListener("input", autoGrow);
 
 // ---------------- Foto ----------------
-$("btnPhoto").onclick = () => $("fileInput").click();
+$("btnPhoto").onclick = () => { releaseMic(); $("fileInput").click(); };
 $("fileInput").onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = "";
@@ -519,14 +519,14 @@ async function recordWhisper(auto) {
   listening = true; setMode("listening"); $("btnTalk").classList.add("active"); talkLabel("Parar");
   stateLabel.textContent = "ESCUCHANDO… (pulsa Parar al terminar)";
 
-  const finish = async (send) => {
+  const finish = async (send, quiet = false) => {
     if (done) return; done = true;
     try { proc.disconnect(); src.disconnect(); } catch {}
     stream.getTracks().forEach((t) => t.stop()); // suelta el micrófono
     try { await ctx.close(); } catch {}
     recSession = null; micLevel = 0;
     resetTalk();
-    if (!send || !spoke) { if (!auto && !spoke) addMessage("assistant", "No te he oído. Pulsa Hablar y prueba otra vez.", { error: true }); return; }
+    if (!send || !spoke) { if (!auto && !spoke && !quiet) addMessage("assistant", "No te he oído. Pulsa Hablar y prueba otra vez.", { error: true }); return; }
     setMode("thinking"); stateLabel.textContent = "TRANSCRIBIENDO…";
     try {
       const r = await api("/api/stt", { audio: bytesToB64(encodeWav(chunks, ctx.sampleRate)) }, true);
@@ -547,6 +547,7 @@ async function recordWhisper(auto) {
     }
   };
   sess.stop = () => finish(true);
+  sess.abort = () => finish(false, true);
 
   proc.onaudioprocess = (ev) => {
     if (done) return;
@@ -565,6 +566,15 @@ async function recordWhisper(auto) {
   src.connect(proc);
   proc.connect(ctx.destination);
 }
+
+// Cerrar del todo micrófono y voz (en iPhone, si el micro sigue abierto la cámara sale en negro)
+function releaseMic() {
+  conversa = false;
+  stopSpeaking();
+  if (recSession && recSession.abort) recSession.abort();
+  if (rec) { try { rec.onend = null; rec.abort(); } catch {} rec = null; resetTalk(); }
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseMic(); });
 
 function sendText(t) {
   send(t);
@@ -658,6 +668,7 @@ $("btnParte").onclick = () => {
 };
 
 function openParte(p) {
+  releaseMic();
   parteActual = p;
   parteFotos = [];
   $("parteResumen").innerHTML =
@@ -685,7 +696,7 @@ function renderFotos() {
   updateEnviar();
 }
 
-$("btnParteFoto").onclick = () => $("parteFotoInput").click();
+$("btnParteFoto").onclick = () => { releaseMic(); $("parteFotoInput").click(); };
 $("parteFotoInput").onchange = async (e) => {
   const files = [...(e.target.files || [])];
   e.target.value = "";
