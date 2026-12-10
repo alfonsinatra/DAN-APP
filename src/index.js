@@ -31,14 +31,16 @@ export default {
 
 // ---------- Acceso por técnico ----------
 
-// TECNICOS = "Alfonso:1234, Mireya:5678"  (también vale separar con ; o saltos de línea)
+// TECNICOS = "Alfonso:1234, Mireya:5678"
+// También vale  Alfonso=1234  o  Alfonso 1234, y separar con , ; o saltos de línea
 function parseTecnicos(env) {
   const out = new Map();
-  for (const part of String(env.TECNICOS || "").split(/[,;\n]+/)) {
-    const i = part.lastIndexOf(":");
-    if (i < 1) continue;
-    const name = part.slice(0, i).trim();
-    const code = part.slice(i + 1).trim();
+  const raw = String(env.TECNICOS || "").replace(/^["']|["']$/g, "");
+  for (const part of raw.split(/[,;\n]+/)) {
+    const m = part.trim().match(/^(.+?)\s*[:=\s-]\s*([^\s:=-]+)$/);
+    if (!m) continue;
+    const name = m[1].trim();
+    const code = m[2].trim();
     if (name && code) out.set(code, name);
   }
   return out;
@@ -61,7 +63,12 @@ function b64url(bytes) {
 async function login(request, env) {
   const { codigo } = await request.json().catch(() => ({}));
   const tecnicos = parseTecnicos(env);
-  if (!tecnicos.size) return json({ error: "No hay técnicos configurados (falta TECNICOS en Cloudflare)." }, 500);
+  if (!tecnicos.size) {
+    const msg = env.TECNICOS
+      ? "TECNICOS está en Cloudflare pero no entiendo el formato. Usa: Alfonso:1234, Mireya:5678"
+      : "No hay técnicos configurados (falta TECNICOS en Cloudflare).";
+    return json({ error: msg }, 500);
+  }
   const name = tecnicos.get(String(codigo || "").trim());
   if (!name) {
     await new Promise((r) => setTimeout(r, 800)); // frena intentos a ciegas
