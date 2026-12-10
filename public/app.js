@@ -355,42 +355,80 @@ function resizeImage(file, max, quality) {
 
 // ---------------- Hablar (reconocimiento de voz del navegador) ----------------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, finalText = "";
+let rec = null, listening = false, finalText = "", interimText = "", recWatchdog = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const talkLabel = (t) => { $("btnTalk").querySelector("span:last-child").textContent = t; };
 
-$("btnTalk").onclick = () => {
-  if (listening) { rec && rec.stop(); return; }
+function resetTalk() {
+  listening = false;
+  clearTimeout(recWatchdog);
+  $("btnTalk").classList.remove("active");
+  talkLabel("Hablar");
+  if (mode === "listening") setMode("idle");
+}
+
+function voiceFallback(msg) {
+  // Si el dictado del navegador falla, abrimos el cuadro de texto: el micrófono del teclado del móvil también sirve
+  addMessage("assistant", "⚠️ " + msg + " Mientras tanto, pulsa el micrófono del teclado para dictar.", { error: true });
+  openCompose();
+}
+
+$("btnTalk").onclick = async () => {
+  if (listening) { try { rec && rec.stop(); } catch {} return; }
   if (!SR) {
-    addMessage("assistant", "⚠️ Este navegador no permite dictar por voz. Usa Chrome en Android o Safari en iPhone, o pulsa Escribir.", { error: true });
+    voiceFallback("Este navegador no permite dictar por voz (usa Chrome en Android o Safari en iPhone).");
     return;
   }
+  // Callar a DAN y liberar el audio antes de abrir el micrófono (si no, el móvil a veces no escucha)
   stopSpeaking();
-  finalText = "";
-  rec = new SR();
-  rec.lang = "es-ES";
-  rec.interimResults = true;
-  rec.continuous = false;
-  rec.onstart = () => { listening = true; setMode("listening"); $("btnTalk").classList.add("active"); $("btnTalk").querySelector("span:last-child").textContent = "Parar"; };
-  rec.onresult = (ev) => {
+  try { if (audioCtx && audioCtx.state === "running") await audioCtx.suspend(); } catch {}
+  if (rec) { try { rec.onend = null; rec.onerror = null; rec.abort(); } catch {} rec = null; }
+  await sleep(300);
+
+  finalText = ""; interimText = "";
+  const r = new SR();
+  rec = r;
+  r.lang = "es-ES";
+  r.interimResults = true;
+  r.continuous = false;
+  r.maxAlternatives = 1;
+  r.onstart = () => {
+    clearTimeout(recWatchdog);
+    listening = true; setMode("listening"); $("btnTalk").classList.add("active"); talkLabel("Parar");
+  };
+  r.onresult = (ev) => {
     let interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
       else interim += ev.results[i][0].transcript;
     }
+    interimText = interim;
     stateLabel.textContent = (finalText + interim).slice(-60) || LABELS.listening;
   };
-  rec.onerror = (ev) => {
+  r.onerror = (ev) => {
+    console.warn("Dictado:", ev.error);
+    if (ev.error === "no-speech" || ev.error === "aborted") return;
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed")
-      addMessage("assistant", "⚠️ No tengo permiso para usar el micrófono. Actívalo en los ajustes del navegador.", { error: true });
+      voiceFallback("No tengo permiso para usar el micrófono. Actívalo en los ajustes del navegador.");
+    else voiceFallback(`El dictado ha fallado (${ev.error}). Vuelve a pulsar Hablar.`);
   };
-  rec.onend = () => {
-    listening = false;
-    $("btnTalk").classList.remove("active");
-    $("btnTalk").querySelector("span:last-child").textContent = "Hablar";
-    if (mode === "listening") setMode("idle");
-    const t = finalText.trim();
+  r.onend = () => {
+    if (rec !== r) return;
+    resetTalk();
+    rec = null;
+    // Algunos móviles terminan sin marcar la última frase como "final": la usamos igual
+    const t = (finalText || interimText).trim();
     if (t || pendingPhoto) { send(t); if (!pendingPhoto) closeCompose(); }
   };
-  rec.start();
+  try {
+    r.start();
+    recWatchdog = setTimeout(() => {
+      if (!listening && rec === r) { try { r.abort(); } catch {} rec = null; resetTalk(); voiceFallback("No he podido abrir el micrófono."); }
+    }, 4000);
+  } catch (e) {
+    rec = null; resetTalk();
+    voiceFallback("No he podido abrir el micrófono.");
+  }
 };
 
 // ---------------- Cabecera ----------------

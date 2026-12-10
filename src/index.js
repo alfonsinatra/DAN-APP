@@ -93,7 +93,9 @@ async function checkToken(request, env) {
 
 // ---------- Chat con Claude ----------
 
-const SIMPLE = /^\s*(hola|buenas|buenos d[ií]as|buenas tardes|buenas noches|gracias|muchas gracias|vale|ok|okay|perfecto|genial|adi[oó]s|hasta luego|qu[eé] tal)\b[\s!.,¡¿?]*$/i;
+// Solo saludos al empezar una conversación van al modelo rápido. "Vale", "ok", "sí"... pueden ser
+// confirmaciones (ej. de un presupuesto), así que siempre van al modelo principal con herramientas.
+const SIMPLE = /^\s*(hola|buenas|buenos d[ií]as|buenas tardes|buenas noches|qu[eé] tal)\b[\s!.,¡¿?]*$/i;
 
 async function chat(request, env, user) {
   if (!env.ANTHROPIC_API_KEY) return json({ error: "Falta la clave ANTHROPIC_API_KEY en Cloudflare." }, 500);
@@ -119,7 +121,7 @@ async function chat(request, env, user) {
     ];
   }
 
-  const simple = !img && typeof last.content === "string" && SIMPLE.test(last.content);
+  const simple = !img && history.length === 1 && typeof last.content === "string" && SIMPLE.test(last.content);
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha de hoy: ${new Date().toISOString().slice(0, 10)}.`;
 
