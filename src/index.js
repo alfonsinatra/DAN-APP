@@ -32,7 +32,7 @@ export default {
       }
       return json({ error: "Ruta no encontrada" }, 404);
     } catch (err) {
-      console.error("Error", err?.status, err?.message);
+      console.error("Error", err?.status, err?.message, JSON.stringify(err?.error || "").slice(0, 500), err?.stack);
       return json({ error: friendlyError(err) }, 500);
     }
   },
@@ -182,7 +182,7 @@ async function chat(request, env, user) {
   let container;
   let resp;
   for (let i = 0; i < 8; i++) {
-    resp = await client.beta.messages.create(container ? { ...params, container } : params);
+    resp = await crearConReintento(client, container ? { ...params, container } : params);
     for (const block of resp.content) {
       if (block.type === "text") {
         texts.push(block.text);
@@ -242,13 +242,30 @@ async function chat(request, env, user) {
   return json({ text, sources, presupuestos, parte, model: resp.model || params.model });
 }
 
+// Un reintento si la API falla por saturación o error interno suyo
+async function crearConReintento(client, p) {
+  try {
+    return await client.beta.messages.create(p);
+  } catch (e) {
+    if (![500, 502, 503, 529].includes(e?.status)) throw e;
+    await new Promise((r) => setTimeout(r, 1500));
+    return client.beta.messages.create(p);
+  }
+}
+
 function friendlyError(err) {
   const s = err?.status;
   if (s === 401) return "La clave del API de Anthropic no es válida.";
   if (s === 402 || /credit|billing/i.test(err?.message || "")) return "No queda crédito en la cuenta de Anthropic.";
   if (s === 429) return "Demasiadas peticiones seguidas. Espera unos segundos.";
   if (s === 529 || s === 503) return "El servicio de IA está saturado. Prueba en un momento.";
-  return "Error del servidor. Prueba de nuevo.";
+  // Cualquier otro error: decimos qué ha pasado para poder arreglarlo
+  const msg = String(err?.error?.error?.message || err?.message || err || "").replace(/\s+/g, " ").slice(0, 160);
+  if (s === 400 && /too complex/i.test(msg)) return "Error de configuración de DAN (herramientas demasiado complejas). Avisa para que lo arreglen.";
+  if (s === 400 && /pdf|document/i.test(msg)) return `No he podido leer ese PDF (${msg}). Prueba con una foto de cada página.`;
+  if (s === 413) return "El archivo es demasiado grande. Prueba con un PDF más pequeño o con fotos.";
+  if (/timed? ?out|timeout/i.test(msg)) return "La IA ha tardado demasiado en responder. Prueba de nuevo.";
+  return `Error del servidor${s ? " " + s : ""}: ${msg || "desconocido"}. Prueba de nuevo y, si se repite, manda captura.`;
 }
 
 // ---------- Dictado (Whisper en Cloudflare Workers AI) ----------

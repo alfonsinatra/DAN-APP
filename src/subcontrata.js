@@ -14,7 +14,8 @@ export const TOOL_SUBCONTRATA = {
     "Copia las descripciones literalmente (puedes corregir solo faltas de ortografía evidentes). 'coste' es el precio unitario del subcontratista sin IVA. " +
     "Úsala SOLO cuando el técnico haya confirmado la empresa y el margen. Los precios de venta y totales los calcula el sistema: no los calcules tú. " +
     "Se envía a revisión a la oficina, nunca al cliente.",
-  strict: true,
+  // Sin "strict": con tres herramientas estrictas el esquema puede ser demasiado complejo para la API.
+  // La entrada se valida en código (validarEntrada).
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -206,7 +207,24 @@ Diferencia: <b>${eur(difC)} €</b>${conv.costeTotC ? ` · ${num2((difC / conv.c
 Detalle por partida en el PDF adjunto "Control".</p>`;
 }
 
+function validarEntrada(input) {
+  if (!input || typeof input !== "object") return "Faltan los datos.";
+  if (!Array.isArray(input.capitulos)) return "Falta la lista de capítulos (capitulos).";
+  for (const c of input.capitulos) {
+    if (!c || !Array.isArray(c.partidas)) return "Cada capítulo debe tener su lista de partidas.";
+    for (const p of c.partidas) {
+      if (!p || typeof p.descripcion !== "string") return "Cada partida necesita su descripción.";
+      if (isNaN(Number(p.uds))) return `La cantidad de la partida ${p.ref || p.descripcion.slice(0, 30)} no es un número.`;
+      if (isNaN(Number(p.margen))) return `Falta el margen (número) de la partida ${p.ref || p.descripcion.slice(0, 30)}.`;
+    }
+  }
+  if (!input.cliente || typeof input.cliente !== "object") input.cliente = { nombre: "" };
+  return null;
+}
+
 export async function convertirSubcontrata(env, input, tecnico) {
+  const fallo = validarEntrada(input);
+  if (fallo) return { error: fallo + " Revisa los datos y vuelve a llamar a la herramienta." };
   const E = EMPRESAS[input.empresa];
   if (!E) return { error: "Empresa desconocida. Debe ser DOTICS o NANS." };
   const lineas = (input.capitulos || []).reduce((n, c) => n + (c.partidas || []).length, 0);
