@@ -239,7 +239,7 @@ function dibujarContenido(p, x, y, w, h, tc, dpr, col) {
 // Logos oficiales (con permiso de las marcas). Si aún no están en /marcas/, se usa el nombre en estilo HUD.
 const LOGOS = {};
 for (const n of ["FAAC", "CLEMSA"]) {
-  for (const ext of ["svg", "png"]) {
+  for (const ext of ["png"]) {
     const img = new Image();
     img.onload = () => { if (!LOGOS[n]) LOGOS[n] = img; };
     img.src = `/marcas/${n.toLowerCase()}.${ext}`;
@@ -262,10 +262,10 @@ function dibujarMarca(m, S, t, dpr) {
   lctx.globalAlpha = linksAlpha * Math.min(1, f * 5) * (1 - Math.max(0, f - 0.8) * 5);
   const logo = LOGOS[m.txt];
   if (logo && logo.naturalWidth) {
-    const lh = fs * 1.6, lw = lh * (logo.naturalWidth / logo.naturalHeight);
-    const pw = lw + fs * 0.8, ph = lh + fs * 0.6;
-    lctx.fillStyle = "rgba(255,255,255,.92)"; lctx.fillRect(x - pw / 2, y - ph / 2, pw, ph);
-    lctx.strokeStyle = `rgb(${m.color})`; lctx.lineWidth = 1.2 * dpr; esquinas(x - pw / 2 - 2 * dpr, y - ph / 2 - 2 * dpr, pw + 4 * dpr, ph + 4 * dpr, 5 * dpr * esc);
+    // logo en neón (ya trae su brillo): sin caja, solo esquinas HUD
+    const lh = fs * 1.9, lw = lh * (logo.naturalWidth / logo.naturalHeight);
+    lctx.strokeStyle = `rgba(${m.color},.8)`; lctx.lineWidth = 1.2 * dpr;
+    esquinas(x - lw / 2, y - lh / 2, lw, lh, 6 * dpr * esc);
     lctx.drawImage(logo, x - lw / 2, y - lh / 2, lw, lh);
     return true;
   }
@@ -297,7 +297,8 @@ function drawLinks(now) {
   if (thinking && s >= nextPanel && paneles.length < 3) { nuevoPanel(s); nextPanel = s + 0.7 + Math.random() * 0.5; }
   if (thinking && s >= nextMarca) {
     const a = Math.random() * Math.PI * 2;
-    marcas.push({ txt: marcaIdx++ % 2 ? "CLEMSA" : "FAAC", x: C + Math.cos(a) * 0.46, y: C + Math.sin(a) * 0.46, t0: s, color: marcaIdx % 2 ? NARANJA : AZUL });
+    const txt = marcaIdx++ % 2 ? "CLEMSA" : "FAAC";
+    marcas.push({ txt, x: C + Math.cos(a) * 0.34, y: C + Math.sin(a) * 0.4, t0: s, color: txt === "CLEMSA" ? NARANJA : AZUL });
     nextMarca = s + 1.6 + Math.random() * 0.8;
   }
   paneles = paneles.filter((p) => dibujarPanel(p, S, s - p.t0, dpr));
