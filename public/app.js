@@ -67,122 +67,249 @@ function animate(now) {
 }
 requestAnimationFrame(animate);
 
-// ---------------- Conectores: mientras piensa, llegan datos, fotos y códigos por líneas hasta el núcleo ----------------
+// ---------------- HUD mientras piensa: paneles que se abren (consola, manual, web, foto), marcas FAAC/CLEMSA,
+// y todo acaba absorbido por el núcleo, que se ilumina ----------------
 const linksCanvas = $("links");
 const lctx = linksCanvas.getContext("2d");
-let links = [], packets = [], flashes = [], linksAlpha = 0, absorb = 0, lastLinks = 0, spawnAcc = 0, wasThinking = false;
-const CODIGOS = ["0x3F", "E12", "101", "FAAC", "C720", "24V", "IP54", "OK", "PDF", "IMG", "01", "LED", "Ω", "dB", "M8", "RX", "ERR", "§", "kW", "1102"];
-// Coordenadas normalizadas: 0..1 sobre el lienzo (que es un 24 % mayor que la escena); núcleo en el centro
-const C = 0.5, R_CORE = 0.172, R_OUT = 0.5;
-function crearLinks() {
-  links = [];
-  const n = 11;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + Math.random() * 0.35;
-    const d = (Math.random() < 0.5 ? -1 : 1) * (0.12 + Math.random() * 0.25);
-    const rMid = 0.3 + Math.random() * 0.1;
-    const pt = (ang, r) => [C + Math.cos(ang) * r, C + Math.sin(ang) * r];
-    const pts = [pt(a + d, R_OUT - Math.random() * 0.06), pt(a + d, rMid), pt(a, R_CORE)];
-    const lens = [];
-    let total = 0;
-    for (let k = 1; k < pts.length; k++) { const l = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); lens.push(l); total += l; }
-    links.push({ pts, lens, total, color: Math.random() < 0.7 ? "92,200,255" : "255,154,60", lit: 0 });
-  }
+let paneles = [], marcas = [], flashes = [], linksAlpha = 0, absorb = 0, lastLinks = 0, wasThinking = false, nextPanel = 0, nextMarca = 0, marcaIdx = 0;
+// Coordenadas normalizadas 0..1 sobre el lienzo (24 % mayor que la escena); núcleo en el centro
+const C = 0.5, R_CORE = 0.172;
+const AZUL = "92,200,255", NARANJA = "255,154,60";
+// Huecos alrededor del núcleo donde se abren los paneles (centro x, y)
+const HUECOS = [[0.27, 0.22], [0.73, 0.22], [0.25, 0.5], [0.75, 0.5], [0.27, 0.78], [0.73, 0.78]];
+const PW = 0.3, PH = 0.15;
+const CONTENIDO = [
+  { tipo: "consola", titulo: "CONSOLA // DAN", lineas: ["> dan.query('FAAC 740')", "  GET manual.pdf  200 OK", "  bornas[1..12] ... ok", "  E12 -> fotocélula", "> analizar(foto)", "  match 0.97 ✓"] },
+  { tipo: "consola", titulo: "LOG // DIAGNÓSTICO", lines: null, lineas: ["> leer leds DL1-DL6", "  DL3 off -> STOP", "> check 24V ... 23.8V", "  encoder ok", "> fuerza motor 60%", "  OK"] },
+  { tipo: "consola", titulo: "CLEMSA // MUTANCODE", lineas: ["> rx.scan(433.92)", "  código 0x3F7A", "  canal 2 ... ok", "> grabar emisor", "  memoria 12/200", "  ✓ guardado"] },
+  { tipo: "manual", titulo: "MANUAL FAAC 780D" },
+  { tipo: "manual", titulo: "FICHA CLEMSA AB" },
+  { tipo: "manual", titulo: "EN 12453 // NORMA" },
+  { tipo: "web", titulo: "WEB // faac.es" },
+  { tipo: "web", titulo: "WEB // clemsa.es" },
+  { tipo: "foto", titulo: "IMG_0423.JPG" },
+];
+let contIdx = 0;
+
+function nuevoPanel(now) {
+  const libres = HUECOS.map((_, i) => i).filter((i) => !paneles.some((p) => p.hueco === i));
+  if (!libres.length) return;
+  const hueco = libres[(Math.random() * libres.length) | 0];
+  const [cx, cy] = HUECOS[hueco];
+  const ang = Math.atan2(cy - C, cx - C);
+  // punto del panel más cercano al núcleo (donde engancha el conector)
+  const ax = cx - Math.sign(cx - C) * (Math.abs(cx - C) > 0.05 ? PW / 2 : 0);
+  const ay = Math.abs(cx - C) > 0.25 ? cy : cy - Math.sign(cy - C) * PH / 2;
+  const cont = CONTENIDO[contIdx++ % CONTENIDO.length];
+  paneles.push({ hueco, cx, cy, ax, ay, ex: C + Math.cos(Math.atan2(ay - C, ax - C)) * R_CORE, ey: C + Math.sin(Math.atan2(ay - C, ax - C)) * R_CORE,
+    ang, t0: now, dur: 1.9 + Math.random() * 0.8, cont, color: Math.random() < 0.75 ? AZUL : NARANJA, hecho: false });
 }
-function posEn(link, s) {
-  let d = s * link.total;
-  for (let k = 0; k < link.lens.length; k++) {
-    if (d <= link.lens[k] || k === link.lens.length - 1) {
-      const f = Math.min(1, d / link.lens[k]);
-      const [x0, y0] = link.pts[k], [x1, y1] = link.pts[k + 1];
-      return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f];
+
+function esquinas(x, y, w, h, l) {
+  lctx.beginPath();
+  lctx.moveTo(x, y + l); lctx.lineTo(x, y); lctx.lineTo(x + l, y);
+  lctx.moveTo(x + w - l, y); lctx.lineTo(x + w, y); lctx.lineTo(x + w, y + l);
+  lctx.moveTo(x + w, y + h - l); lctx.lineTo(x + w, y + h); lctx.lineTo(x + w - l, y + h);
+  lctx.moveTo(x + l, y + h); lctx.lineTo(x, y + h); lctx.lineTo(x, y + h - l);
+  lctx.stroke();
+}
+
+function dibujarPanel(p, S, t, dpr) {
+  const T_LINEA = 0.3, T_ABRIR = 0.25, T_CERRAR = 0.22, T_VIAJE = 0.4;
+  const tCerrar = T_LINEA + T_ABRIR + p.dur;
+  const col = p.color;
+  // conector desde el núcleo hasta el panel (se dibuja y luego se apaga)
+  const kLinea = Math.min(1, t / T_LINEA);
+  const fin = tCerrar + T_CERRAR + T_VIAJE;
+  const aLinea = t > fin ? Math.max(0, 1 - (t - fin) * 4) : 1;
+  if (aLinea <= 0) return false;
+  lctx.globalAlpha = linksAlpha * aLinea;
+  lctx.strokeStyle = `rgba(${col},.55)`; lctx.lineWidth = 1 * dpr;
+  const mx = p.ex + (p.ax - p.ex) * kLinea, my = p.ey + (p.ay - p.ey) * kLinea;
+  lctx.beginPath(); lctx.moveTo(p.ex * S, p.ey * S); lctx.lineTo(mx * S, my * S); lctx.stroke();
+  lctx.fillStyle = `rgba(${col},.9)`;
+  lctx.beginPath(); lctx.arc(p.ex * S, p.ey * S, 2 * dpr, 0, 7); lctx.fill();
+  if (kLinea >= 1) { lctx.beginPath(); lctx.arc(p.ax * S, p.ay * S, 2.4 * dpr, 0, 7); lctx.fill(); }
+
+  // panel: se abre, muestra contenido, se cierra hacia el conector
+  let k = 0;
+  if (t > T_LINEA && t < tCerrar) k = Math.min(1, (t - T_LINEA) / T_ABRIR);
+  else if (t >= tCerrar && t < tCerrar + T_CERRAR) k = 1 - (t - tCerrar) / T_CERRAR;
+  if (k > 0) {
+    const e = 1 - Math.pow(1 - k, 3);
+    const w = PW * S * (t >= tCerrar ? e : 1), h = PH * S * e;
+    const cx = (t >= tCerrar ? p.ax + (p.cx - p.ax) * e : p.cx) * S, cy = (t >= tCerrar ? p.ay + (p.cy - p.ay) * e : p.cy) * S;
+    const x = cx - w / 2, y = cy - h / 2;
+    lctx.fillStyle = "rgba(4,14,28,.86)"; lctx.fillRect(x, y, w, h);
+    lctx.strokeStyle = `rgba(${col},.35)`; lctx.lineWidth = 0.8 * dpr; lctx.strokeRect(x, y, w, h);
+    lctx.strokeStyle = `rgba(${col},1)`; lctx.lineWidth = 1.4 * dpr; esquinas(x, y, w, h, 6 * dpr);
+    if (k >= 1) dibujarContenido(p, x, y, w, h, t - T_LINEA - T_ABRIR, dpr, col);
+  }
+  // al cerrarse, el contenido viaja como un destello hasta el núcleo
+  const tv = t - tCerrar - T_CERRAR;
+  if (tv >= 0 && tv < T_VIAJE) {
+    const f = tv / T_VIAJE, q = f * f;
+    const X = (p.ax + (p.ex - p.ax) * q) * S, Y = (p.ay + (p.ey - p.ay) * q) * S;
+    lctx.fillStyle = "#fff"; lctx.shadowColor = `rgb(${col})`; lctx.shadowBlur = 12 * dpr;
+    lctx.beginPath(); lctx.arc(X, Y, (3.5 - f * 1.5) * dpr, 0, 7); lctx.fill(); lctx.shadowBlur = 0;
+  } else if (tv >= T_VIAJE && !p.hecho) {
+    p.hecho = true;
+    absorb = Math.min(0.8, absorb + 0.22);
+    flashes.push({ x: p.ex, y: p.ey, a: 1, color: col });
+  }
+  return true;
+}
+
+function dibujarContenido(p, x, y, w, h, tc, dpr, col) {
+  const fs = Math.max(7, w * 0.058);
+  lctx.save();
+  lctx.beginPath(); lctx.rect(x, y, w, h); lctx.clip();
+  // cabecera
+  lctx.fillStyle = `rgba(${col},.22)`; lctx.fillRect(x, y, w, fs * 1.6);
+  lctx.fillStyle = `rgba(${col},1)`; lctx.font = `700 ${fs}px ui-monospace, Menlo, monospace`;
+  lctx.textAlign = "left"; lctx.textBaseline = "middle";
+  lctx.fillText(p.cont.titulo, x + fs * 0.6, y + fs * 0.85);
+  const parpadeo = Math.sin(tc * 12) > 0;
+  lctx.fillStyle = parpadeo ? "#7dffb5" : `rgba(${col},.4)`;
+  lctx.beginPath(); lctx.arc(x + w - fs * 0.8, y + fs * 0.8, fs * 0.25, 0, 7); lctx.fill();
+  const top = y + fs * 2.3, lh = fs * 1.25, left = x + fs * 0.6, ancho = w - fs * 1.2;
+  lctx.font = `500 ${fs * 0.92}px ui-monospace, Menlo, monospace`;
+  const tipo = p.cont.tipo;
+  if (tipo === "consola") {
+    // líneas que se escriben solas
+    let chars = Math.floor(tc * 34);
+    const max = Math.floor((h - fs * 2.3) / lh);
+    const ls = p.cont.lineas;
+    let fila = 0;
+    for (let i = 0; i < ls.length && chars > 0; i++) {
+      const vis = ls[i].slice(0, chars);
+      chars -= ls[i].length + 3;
+      const yy = top + (fila++ - Math.max(0, Math.min(ls.length, i + 1) - max)) * lh;
+      if (yy < top - 1) continue;
+      lctx.fillStyle = ls[i].startsWith(">") ? "#e8f6ff" : ls[i].includes("✓") || ls[i].includes("OK") || ls[i].includes("ok") ? "#7dffb5" : `rgba(${col},.95)`;
+      lctx.fillText(vis + (chars <= 0 && parpadeo ? "▌" : ""), left, yy);
     }
-    d -= link.lens[k];
+  } else if (tipo === "manual") {
+    // páginas de un manual: esquema a la izquierda y texto en barras que va apareciendo
+    const dw = ancho * 0.36, dh = h - fs * 3;
+    lctx.strokeStyle = `rgba(${col},.8)`; lctx.lineWidth = 0.8 * dpr;
+    lctx.strokeRect(left, top - fs * 0.5, dw, dh);
+    for (let i = 0; i < 4; i++) { const yy = top + i * dh / 4; lctx.beginPath(); lctx.moveTo(left + dw * 0.15, yy); lctx.lineTo(left + dw * 0.85, yy); lctx.stroke(); }
+    lctx.beginPath(); lctx.arc(left + dw * 0.5, top + dh * 0.45, dw * 0.16, 0, 7); lctx.stroke();
+    const n = Math.min(6, Math.floor(tc * 4));
+    for (let i = 0; i < n; i++) {
+      lctx.fillStyle = i === 0 ? `rgba(${col},.9)` : "rgba(200,230,255,.45)";
+      lctx.fillRect(left + dw + fs * 0.7, top - fs * 0.3 + i * lh * 0.8, (ancho - dw - fs) * (i === 0 ? 0.7 : 0.55 + ((i * 37) % 40) / 100), fs * 0.45);
+    }
+    // línea de lectura
+    const sy = top - fs * 0.5 + ((tc * 0.6) % 1) * dh;
+    lctx.fillStyle = `rgba(${col},.25)`; lctx.fillRect(left + dw + fs * 0.5, sy, ancho - dw - fs * 0.5, fs * 0.25);
+  } else if (tipo === "web") {
+    lctx.strokeStyle = `rgba(${col},.7)`; lctx.lineWidth = 0.8 * dpr;
+    lctx.strokeRect(left, top - fs * 0.6, ancho, fs * 1.2);
+    lctx.fillStyle = "#e8f6ff";
+    lctx.fillText(("buscar: " + (p.cont.titulo.includes("clemsa") ? "receptor clemsa" : "cuadro faac 780d")).slice(0, Math.floor(tc * 30)), left + fs * 0.4, top);
+    const prog = Math.min(1, tc / 1.2);
+    lctx.fillStyle = `rgba(${col},.9)`; lctx.fillRect(left, top + fs * 0.9, ancho * prog, fs * 0.25);
+    if (prog >= 1) {
+      const n = Math.min(3, Math.floor((tc - 1.2) * 5) + 1);
+      for (let i = 0; i < n; i++) {
+        const yy = top + fs * 1.9 + i * lh;
+        lctx.fillStyle = "#7dffb5"; lctx.fillRect(left, yy - fs * 0.25, fs * 0.5, fs * 0.5);
+        lctx.fillStyle = "rgba(200,230,255,.5)"; lctx.fillRect(left + fs, yy - fs * 0.2, ancho * (0.75 - i * 0.12), fs * 0.4);
+      }
+    }
+  } else if (tipo === "foto") {
+    const fw = ancho * 0.55, fh = h - fs * 3;
+    lctx.strokeStyle = `rgba(${col},.9)`; lctx.lineWidth = 0.8 * dpr;
+    lctx.strokeRect(left, top - fs * 0.5, fw, fh);
+    lctx.beginPath(); lctx.moveTo(left + fw * 0.1, top - fs * 0.5 + fh * 0.85); lctx.lineTo(left + fw * 0.4, top + fh * 0.25); lctx.lineTo(left + fw * 0.6, top + fh * 0.55); lctx.lineTo(left + fw * 0.9, top - fs * 0.5 + fh * 0.85); lctx.stroke();
+    const sy = top - fs * 0.5 + ((tc * 0.8) % 1) * fh;
+    lctx.fillStyle = "rgba(125,255,181,.6)"; lctx.fillRect(left, sy, fw, 1.2 * dpr);
+    const datos = ["cuadro: 780D", "leds: 3/6", "borna 7: suelta", "conf. 97 %"];
+    lctx.font = `500 ${fs * 0.82}px ui-monospace, Menlo, monospace`;
+    for (let i = 0; i < Math.min(4, Math.floor(tc * 2.2)); i++) {
+      lctx.fillStyle = i === 2 ? `rgb(${NARANJA})` : "#e8f6ff";
+      lctx.fillText(datos[i], left + fw + fs * 0.5, top + i * lh);
+    }
+  }
+  lctx.restore();
+}
+
+// Logos oficiales (con permiso de las marcas). Si aún no están en /marcas/, se usa el nombre en estilo HUD.
+const LOGOS = {};
+for (const n of ["FAAC", "CLEMSA"]) {
+  for (const ext of ["svg", "png"]) {
+    const img = new Image();
+    img.onload = () => { if (!LOGOS[n]) LOGOS[n] = img; };
+    img.src = `/marcas/${n.toLowerCase()}.${ext}`;
   }
 }
+
+// Marcas FAAC y CLEMSA que vuelan hacia el núcleo
+function dibujarMarca(m, S, t, dpr) {
+  const dur = 1.1;
+  const f = t / dur;
+  if (f >= 1) {
+    absorb = Math.min(0.8, absorb + 0.3);
+    flashes.push({ x: C, y: C, a: 1, color: m.color, grande: true });
+    return false;
+  }
+  const q = f * f;
+  const x = (m.x + (C - m.x) * q) * S, y = (m.y + (C - m.y) * q) * S;
+  const esc = 1 - q * 0.75;
+  const fs = S * 0.042 * esc;
+  lctx.globalAlpha = linksAlpha * Math.min(1, f * 5) * (1 - Math.max(0, f - 0.8) * 5);
+  const logo = LOGOS[m.txt];
+  if (logo && logo.naturalWidth) {
+    const lh = fs * 1.6, lw = lh * (logo.naturalWidth / logo.naturalHeight);
+    const pw = lw + fs * 0.8, ph = lh + fs * 0.6;
+    lctx.fillStyle = "rgba(255,255,255,.92)"; lctx.fillRect(x - pw / 2, y - ph / 2, pw, ph);
+    lctx.strokeStyle = `rgb(${m.color})`; lctx.lineWidth = 1.2 * dpr; esquinas(x - pw / 2 - 2 * dpr, y - ph / 2 - 2 * dpr, pw + 4 * dpr, ph + 4 * dpr, 5 * dpr * esc);
+    lctx.drawImage(logo, x - lw / 2, y - lh / 2, lw, lh);
+    return true;
+  }
+  lctx.font = `800 ${fs}px "Arial Black", Arial, sans-serif`;
+  lctx.textAlign = "center"; lctx.textBaseline = "middle";
+  const tw = lctx.measureText(m.txt).width + fs * 0.9, th = fs * 1.5;
+  lctx.fillStyle = "rgba(4,14,28,.8)"; lctx.fillRect(x - tw / 2, y - th / 2, tw, th);
+  lctx.strokeStyle = `rgb(${m.color})`; lctx.lineWidth = 1.2 * dpr; esquinas(x - tw / 2, y - th / 2, tw, th, 5 * dpr * esc);
+  lctx.fillStyle = "#fff"; lctx.shadowColor = `rgb(${m.color})`; lctx.shadowBlur = 10 * dpr;
+  lctx.fillText(m.txt, x, y + fs * 0.05); lctx.shadowBlur = 0;
+  return true;
+}
+
 function drawLinks(now) {
   const dt = Math.min(0.05, (now - (lastLinks || now)) / 1000);
   lastLinks = now;
+  const s = now / 1000;
   const thinking = mode === "thinking";
-  if (thinking && !wasThinking) { crearLinks(); packets = []; }
+  if (thinking && !wasThinking) { paneles = []; marcas = []; flashes = []; nextPanel = s + 0.1; nextMarca = s + 0.7; contIdx = (Math.random() * CONTENIDO.length) | 0; }
   wasThinking = thinking;
-  linksAlpha += ((thinking ? 1 : 0) - linksAlpha) * Math.min(1, dt * (thinking ? 3 : 2));
-  absorb *= Math.pow(0.15, dt);
+  linksAlpha += ((thinking ? 1 : 0) - linksAlpha) * Math.min(1, dt * (thinking ? 4 : 2.5));
+  absorb *= Math.pow(0.12, dt);
   if (linksAlpha < 0.01) { if (linksCanvas.width) { lctx.clearRect(0, 0, linksCanvas.width, linksCanvas.height); linksCanvas.width = 0; } return; }
-  // Tamaño real del lienzo (nítido en pantallas retina, máx. 2x para no cargar el móvil)
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const W = Math.round(linksCanvas.clientWidth * dpr);
-  if (!W) return;
-  if (linksCanvas.width !== W) { linksCanvas.width = W; linksCanvas.height = W; }
-  const S = W;
+  const S = Math.round(linksCanvas.clientWidth * dpr);
+  if (!S) return;
+  if (linksCanvas.width !== S) { linksCanvas.width = S; linksCanvas.height = S; }
   lctx.clearRect(0, 0, S, S);
-  lctx.globalAlpha = linksAlpha;
-  lctx.lineCap = "round";
-  // Líneas con conectores en los extremos y el codo
-  for (const L of links) {
-    L.lit *= Math.pow(0.05, dt);
-    lctx.strokeStyle = `rgba(${L.color},${0.28 + L.lit * 0.6})`;
-    lctx.lineWidth = (0.9 + L.lit * 1.4) * dpr;
-    lctx.beginPath();
-    L.pts.forEach(([x, y], k) => (k ? lctx.lineTo(x * S, y * S) : lctx.moveTo(x * S, y * S)));
-    lctx.stroke();
-    lctx.fillStyle = `rgba(${L.color},.85)`;
-    const [x0, y0] = L.pts[0], [x1, y1] = L.pts[1];
-    lctx.beginPath(); lctx.arc(x0 * S, y0 * S, 2.2 * dpr, 0, 7); lctx.fill();
-    lctx.strokeStyle = `rgba(${L.color},.7)`; lctx.lineWidth = 1 * dpr;
-    lctx.beginPath(); lctx.arc(x1 * S, y1 * S, 2.6 * dpr, 0, 7); lctx.stroke();
+  if (thinking && s >= nextPanel && paneles.length < 3) { nuevoPanel(s); nextPanel = s + 0.7 + Math.random() * 0.5; }
+  if (thinking && s >= nextMarca) {
+    const a = Math.random() * Math.PI * 2;
+    marcas.push({ txt: marcaIdx++ % 2 ? "CLEMSA" : "FAAC", x: C + Math.cos(a) * 0.46, y: C + Math.sin(a) * 0.46, t0: s, color: marcaIdx % 2 ? NARANJA : AZUL });
+    nextMarca = s + 1.6 + Math.random() * 0.8;
   }
-  // Nuevos paquetes (solo mientras piensa)
-  if (thinking && links.length) {
-    spawnAcc += dt * 7;
-    while (spawnAcc >= 1 && packets.length < 24) {
-      spawnAcc--;
-      const r = Math.random();
-      packets.push({ link: links[(Math.random() * links.length) | 0], s: 0, v: 0.45 + Math.random() * 0.5,
-        tipo: r < 0.45 ? "dato" : r < 0.75 ? "codigo" : "foto", txt: CODIGOS[(Math.random() * CODIGOS.length) | 0] });
-    }
-  }
-  lctx.textAlign = "center"; lctx.textBaseline = "middle";
-  lctx.font = `600 ${Math.round(7.5 * dpr)}px ui-monospace, Menlo, monospace`;
-  packets = packets.filter((p) => {
-    p.s += p.v * dt * (0.6 + p.s); // aceleran al acercarse al núcleo
-    if (p.s >= 1) {
-      p.link.lit = 1;
-      absorb = Math.min(0.7, absorb + 0.06);
-      flashes.push({ xy: p.link.pts[p.link.pts.length - 1], a: 1, color: p.link.color });
-      return false;
-    }
-    const [x, y] = posEn(p.link, p.s);
-    const X = x * S, Y = y * S, fade = Math.min(1, p.s * 6) * (1 - Math.max(0, p.s - 0.85) * 4);
-    const col = p.link.color;
-    lctx.globalAlpha = linksAlpha * fade;
-    // estela
-    const [tx, ty] = posEn(p.link, Math.max(0, p.s - 0.06));
-    const g = lctx.createLinearGradient(tx * S, ty * S, X, Y);
-    g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(1, `rgba(${col},.9)`);
-    lctx.strokeStyle = g; lctx.lineWidth = 2 * dpr;
-    lctx.beginPath(); lctx.moveTo(tx * S, ty * S); lctx.lineTo(X, Y); lctx.stroke();
-    if (p.tipo === "dato") {
-      lctx.fillStyle = "#fff"; lctx.shadowColor = `rgb(${col})`; lctx.shadowBlur = 8 * dpr;
-      lctx.beginPath(); lctx.arc(X, Y, 2 * dpr, 0, 7); lctx.fill(); lctx.shadowBlur = 0;
-    } else if (p.tipo === "foto") {
-      const w = 9 * dpr, h = 7 * dpr;
-      lctx.fillStyle = `rgba(${col},.25)`; lctx.strokeStyle = `rgba(${col},1)`; lctx.lineWidth = 1 * dpr;
-      lctx.fillRect(X - w / 2, Y - h / 2, w, h); lctx.strokeRect(X - w / 2, Y - h / 2, w, h);
-      lctx.beginPath(); lctx.moveTo(X - w / 2 + dpr, Y + h / 2 - dpr); lctx.lineTo(X - dpr, Y); lctx.lineTo(X + w / 2 - dpr, Y + h / 2 - dpr); lctx.stroke();
-    } else {
-      lctx.fillStyle = `rgba(${col},1)`; lctx.fillText(p.txt, X, Y - 6 * dpr);
-      lctx.beginPath(); lctx.arc(X, Y, 1.5 * dpr, 0, 7); lctx.fill();
-    }
-    return true;
-  });
-  // Destellos al absorber en el borde del núcleo
+  paneles = paneles.filter((p) => dibujarPanel(p, S, s - p.t0, dpr));
+  marcas = marcas.filter((m) => dibujarMarca(m, S, s - m.t0, dpr));
+  // destellos de absorción en el borde del núcleo
   flashes = flashes.filter((f) => {
-    f.a -= dt * 2.5;
+    f.a -= dt * (f.grande ? 1.8 : 2.5);
     if (f.a <= 0) return false;
     lctx.globalAlpha = linksAlpha * f.a;
-    lctx.strokeStyle = `rgba(${f.color},1)`; lctx.lineWidth = 1.5 * dpr;
-    lctx.beginPath(); lctx.arc(f.xy[0] * S, f.xy[1] * S, (1 - f.a) * 12 * dpr + 2 * dpr, 0, 7); lctx.stroke();
+    lctx.strokeStyle = `rgba(${f.color},1)`; lctx.lineWidth = (f.grande ? 2 : 1.5) * dpr;
+    const r = f.grande ? (R_CORE * S) * (1 + (1 - f.a) * 0.25) : (1 - f.a) * 14 * dpr + 2 * dpr;
+    lctx.beginPath(); lctx.arc(f.x * S, f.y * S, r, 0, 7); lctx.stroke();
     return true;
   });
   lctx.globalAlpha = 1;
