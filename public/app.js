@@ -92,13 +92,13 @@ document.addEventListener("pointerdown", unlockAudio, { capture: true });
 
 // Para no leer textos largos enteros: si es largo, DAN dice solo el principio y la pregunta final
 function speechVersion(t) {
-  if (t.length <= 320) return t;
+  if (t.length <= 600) return t;
   const sentences = t.match(/[^.!?¿¡]*[.!?]+|[^.!?]+$/g) || [t];
   let head = "";
-  for (const x of sentences) { if ((head + x).length > 220) break; head += x; }
-  if (!head) head = t.slice(0, 200) + ".";
+  for (const x of sentences) { if ((head + x).length > 450) break; head += x; }
+  if (!head) head = t.slice(0, 420) + ".";
   const lastQ = (t.match(/¿[^?]*\?\s*$/) || [""])[0];
-  return (head.trim() + " Lo tienes en pantalla. " + (lastQ && !head.includes(lastQ) ? lastQ : "")).trim();
+  return (head.trim() + " El resto lo tienes en pantalla. " + (lastQ && !head.includes(lastQ) ? lastQ : "")).trim();
 }
 
 function plainForSpeech(text) {
@@ -110,6 +110,7 @@ function plainForSpeech(text) {
     .replace(/\n{2,}/g, ". ")
     .replace(/\n/g, ", ")
     .replace(/\s{2,}/g, " ")
+    .replace(/([.?!:])[,.]+/g, "$1")
     .trim();
 }
 
@@ -128,11 +129,14 @@ function onSpeechDone() {
 
 async function speak(text) {
   if (!store.voice) { onSpeechDone(); return; }
-  // Resúmenes y listas (4 líneas o más): solo se dice la pregunta final, el resto se lee en pantalla
+  // Solo los resúmenes para confirmar (parte o presupuesto) no se leen enteros: se dice la pregunta final.
+  // El resto de respuestas se leen; si son muy largas, lo esencial del principio y la pregunta final.
   const lines = text.split("\n").filter((l) => l.trim());
   const q = (lines.at(-1) || "").trim();
-  const clean = lines.length >= 4
-    ? plainForSpeech("Te lo dejo en pantalla. " + (/\?$/.test(q) ? q : ""))
+  const campos = lines.filter((l) => /^\s*(\*\*[^*]{2,40}:\*\*|[-•*]\s|\d+[.)]\s)/.test(l)).length;
+  const esResumen = campos >= 3 && /\?$/.test(q) && CONFIRM_RE.test(text.slice(-220));
+  const clean = esResumen
+    ? plainForSpeech("Te dejo el resumen en pantalla. " + q)
     : speechVersion(plainForSpeech(text));
   if (!clean) { onSpeechDone(); return; }
   if (azureVoice) {
