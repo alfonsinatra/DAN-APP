@@ -53,7 +53,7 @@
 
   <footer class="bottom">
     <div id="compose" class="compose hidden">
-      <div id="photoChip" class="photo-chip hidden"><img id="photoPreview" alt="Foto"><button id="photoRemove" class="chip-x" aria-label="Quitar foto">✕</button></div>
+      <div id="photoChip" class="photo-chip hidden"><img id="photoPreview" alt="Foto"><span id="pdfName" class="pdf-name hidden"></span><button id="photoRemove" class="chip-x" aria-label="Quitar foto">✕</button></div>
       <form id="textForm" class="text-row">
         <textarea id="textInput" rows="1" placeholder="Escribe tu consulta…"></textarea>
         <button type="submit" class="btn primary send" aria-label="Enviar">➤</button>
@@ -62,16 +62,16 @@
     <button id="btnStopVoice" class="btn stop-voice hidden">⏹ Callar a DAN</button>
     <div class="actions">
       <button id="btnTalk" class="btn action"><span class="ico">🎙️</span><span>Hablar</span></button>
-      <button id="btnPhoto" class="btn action"><span class="ico">📷</span><span>Enviar foto</span></button>
+      <button id="btnPhoto" class="btn action"><span class="ico">📷</span><span>Foto / PDF</span></button>
       <button id="btnWrite" class="btn action"><span class="ico">⌨️</span><span>Escribir</span></button>
       <button id="btnParte" class="btn action"><span class="ico">📋</span><span>Parte</span></button>
     </div>
-    <input id="fileInput" type="file" accept="image/*" hidden>
+    <input id="fileInput" type="file" accept="image/*,application/pdf,.pdf" hidden>
     <input id="parteFotoInput" type="file" accept="image/*" multiple hidden>
   </footer>
 
   <!-- Cierre del parte: fotos + firma -->
-  <div id="dropHint" class="drop-hint hidden">Suelta aquí la foto para DAN</div>
+  <div id="dropHint" class="drop-hint hidden">Suelta aquí la foto o el PDF para DAN</div>
   <div id="partePanel" class="overlay sheet hidden">
     <div class="sheet-box">
       <h2>📋 Parte de trabajo</h2>

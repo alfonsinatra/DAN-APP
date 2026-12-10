@@ -10,11 +10,12 @@ const store = {
   get voice() { return localStorage.getItem("dan_voice") !== "off"; },
   set voice(v) { localStorage.setItem("dan_voice", v ? "on" : "off"); },
   get history() { try { return JSON.parse(localStorage.getItem("dan_history") || "[]"); } catch { return []; } },
-  set history(v) { localStorage.setItem("dan_history", JSON.stringify(v.slice(-40))); },
+  // Los PDF adjuntos se quedan solo en memoria (pesan demasiado para guardarlos en el móvil)
+  set history(v) { localStorage.setItem("dan_history", JSON.stringify(v.slice(-40).map(({ file, ...m }) => m))); },
 };
 
 let history = store.history;
-let pendingPhoto = null; // { media_type, data, url }
+let pendingPhoto = null; // { media_type, data, url } o PDF { media_type: "application/pdf", data, name }
 let busy = false;
 let azureVoice = true;
 
@@ -277,7 +278,7 @@ function renderHistory() {
   log.innerHTML = "";
   document.body.classList.toggle("reading", history.length > 0 && history.at(-1).role === "assistant");
   if (!history.length) {
-    log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Enviar foto</b> o <b>Escribir</b>.</div>`;
+    log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Foto / PDF</b> o <b>Escribir</b>.</div>`;
     return;
   }
   for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null, presupuestos: m.presupuestos });
@@ -293,14 +294,17 @@ async function send(text) {
   setButtons(false);
   const photo = pendingPhoto;
   clearPhoto();
-  const shown = text || "📷 (foto)";
-  addMessage("user", shown, { photo: photo && photo.url });
-  history.push({ role: "user", content: photo ? `[Foto adjunta] ${text}` : text });
+  const esPdf = photo && photo.media_type === "application/pdf";
+  const shown = esPdf ? `📄 ${photo.name}${text ? "\n" + text : ""}` : text || "📷 (foto)";
+  addMessage("user", shown, { photo: photo && !esPdf && photo.url });
+  const msg = { role: "user", content: esPdf ? `[PDF adjunto: ${photo.name}] ${text}` : photo ? `[Foto adjunta] ${text}` : text };
+  if (esPdf) msg.file = { media_type: photo.media_type, data: photo.data };
+  history.push(msg);
   store.history = history;
   setMode("thinking");
   try {
-    const payload = { messages: history.map(({ role, content }) => ({ role, content })) };
-    if (photo) payload.image = { media_type: photo.media_type, data: photo.data };
+    const payload = { messages: history.map(({ role, content, file }) => (file ? { role, content, file } : { role, content })) };
+    if (photo && !esPdf) payload.image = { media_type: photo.media_type, data: photo.data };
     const data = await api("/api/chat", payload);
     const prs = data.presupuestos || [];
     history.push({ role: "assistant", content: data.text, sources: data.sources || [], presupuestos: prs.map(({ pdf, ...r }) => r) });
@@ -385,13 +389,39 @@ $("fileInput").onchange = async (e) => {
   if (file) await usePhoto(file);
 };
 
-// Foto para una consulta (o para el parte si está abierto). Sirve para cámara, galería, archivo, arrastrar o pegar.
+const MAX_PDF = 4.5 * 1024 * 1024;
+const esAdjuntable = (f) => f && (/^image\//.test(f.type) || f.type === "application/pdf");
+
+// PDF (por ejemplo un presupuesto de subcontrata): se manda tal cual a DAN
+async function usePdf(file) {
+  if (file.size > MAX_PDF) return addMessage("assistant", "⚠️ El PDF es demasiado grande (máximo 4,5 MB).", { error: true });
+  try {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    pendingPhoto = { media_type: "application/pdf", data: btoa(bin), name: file.name || "documento.pdf" };
+    $("photoPreview").classList.add("hidden");
+    $("pdfName").textContent = "📄 " + pendingPhoto.name;
+    $("pdfName").classList.remove("hidden");
+    $("photoChip").classList.remove("hidden");
+    textInput.placeholder = "¿Qué hago con el PDF? (ej. pásalo a NANS con un 20 %)";
+    openCompose();
+  } catch {
+    addMessage("assistant", "⚠️ No he podido leer el PDF.", { error: true });
+  }
+}
+
+// Foto o PDF para una consulta (o foto para el parte si está abierto). Cámara, galería, archivo, arrastrar o pegar.
 async function usePhoto(file) {
-  if (!file || !/^image\//.test(file.type)) return;
-  if (!$("partePanel").classList.contains("hidden")) return addParteFoto(file);
+  if (!esAdjuntable(file)) return;
+  const parteAbierto = !$("partePanel").classList.contains("hidden");
+  if (file.type === "application/pdf") return parteAbierto ? undefined : usePdf(file);
+  if (parteAbierto) return addParteFoto(file);
   try {
     pendingPhoto = await resizeImage(file, 1568, 0.85);
     $("photoPreview").src = pendingPhoto.url;
+    $("photoPreview").classList.remove("hidden");
+    $("pdfName").classList.add("hidden");
     $("photoChip").classList.remove("hidden");
     textInput.placeholder = "¿Qué quieres saber de la foto? (opcional)";
     openCompose();
@@ -402,7 +432,7 @@ async function usePhoto(file) {
 
 // PC: pegar con Ctrl+V una captura o una foto copiada (por ejemplo de WhatsApp Web)
 document.addEventListener("paste", (e) => {
-  const items = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith("image/"));
+  const items = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file" && (i.type.startsWith("image/") || i.type === "application/pdf"));
   if (!items.length) return;
   e.preventDefault();
   for (const it of items.slice(0, $("partePanel").classList.contains("hidden") ? 1 : 8)) usePhoto(it.getAsFile());
@@ -416,7 +446,7 @@ document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0; $("dropHint").classList.add("hidden");
-  const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+  const files = [...(e.dataTransfer?.files || [])].filter(esAdjuntable);
   for (const f of files.slice(0, $("partePanel").classList.contains("hidden") ? 1 : 8)) usePhoto(f);
 });
 $("photoRemove").onclick = () => { clearPhoto(); closeCompose(); };

@@ -102,7 +102,7 @@ export function eur(c) {
   const ent = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return `${neg ? "-" : ""}${ent},${String(abs % 100).padStart(2, "0")}`;
 }
-const num2 = (n) => eur(Math.round(Number(n) * 100));
+export const num2 = (n) => eur(Math.round(Number(n) * 100));
 
 // ---------- Numeración ----------
 
@@ -122,13 +122,13 @@ export async function siguienteNumero(env, empresa) {
 
 // Helvetica estándar solo tiene caracteres europeos (WinAnsi): limpiamos el resto
 const WINANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
-function clean(s) {
+export function clean(s) {
   return String(s ?? "")
     .replace(/[\r\t]/g, " ")
     .replace(/[^\n\x20-\x7E\xA0-\xFF]/g, (ch) => (WINANSI_EXTRA.includes(ch) ? ch : ch === "→" ? "->" : "?"));
 }
 
-function wrap(text, font, size, maxW) {
+export function wrap(text, font, size, maxW) {
   const out = [];
   for (const para of clean(text).split("\n")) {
     let line = "";
@@ -517,13 +517,13 @@ async function generarPDFObra({ empresa, numero, fecha, input, calc }) {
 
 // ---------- Correo de revisión (Resend) ----------
 
-function toB64(bytes) {
+export function toB64(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
 
-export async function enviarRevision(env, { numero, empresa, input, calc, pdfBytes, tecnico, driveUrl }) {
+export async function enviarRevision(env, { numero, empresa, input, calc, pdfBytes, tecnico, driveUrl, extra }) {
   const to = (env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!env.RESEND_API_KEY || !to.length) return { ok: false, motivo: "Correo no configurado (faltan RESEND_API_KEY o REVIEW_EMAIL en Cloudflare)" };
   const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
@@ -534,16 +534,16 @@ export async function enviarRevision(env, { numero, empresa, input, calc, pdfByt
 <table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr><th>Ref.</th><th>Nombre</th><th>Precio</th><th>Dto.</th><th>Uds.</th><th>Subtotal</th></tr>${filas}</table>
 <p>Base: ${eur(calc.baseC)} € · ${calc.ivaC ? `IVA ${calc.iva}%: ${eur(calc.ivaC)} €` : "IVA no incluido"} · <b>Total: ${eur(calc.totalC)} €</b></p>
 ${calc.pendientes ? `<p style="color:#c00"><b>Atención: faltan ${calc.pendientes} precio(s). El total es provisional.</b></p>` : ""}
-${driveUrl ? `<p>Guardado en Drive: <a href="${esc(driveUrl)}">${esc(driveUrl)}</a></p>` : ""}`;
+${driveUrl ? `<p>Guardado en Drive: <a href="${esc(driveUrl)}">${esc(driveUrl)}</a></p>` : ""}${extra?.html || ""}`;
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: env.MAIL_FROM || "DAN <onboarding@resend.dev>",
       to,
-      subject: `[REVISIÓN] Presupuesto ${numero} · ${empresa} · ${input.cliente?.nombre || "cliente pendiente"}`,
+      subject: `[REVISIÓN] ${extra?.asunto || "Presupuesto"} ${numero} · ${empresa} · ${input.cliente?.nombre || "cliente pendiente"}`,
       html,
-      attachments: [{ filename: `Presupuesto-${numero}.pdf`, content: toB64(pdfBytes) }],
+      attachments: [{ filename: `Presupuesto-${numero}.pdf`, content: toB64(pdfBytes) }, ...(extra?.attachments || [])],
     }),
   });
   if (!r.ok) {

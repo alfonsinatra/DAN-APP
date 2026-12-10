@@ -6,10 +6,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
 import { TOOL_PRESUPUESTO, crearPresupuesto } from "./presupuesto.js";
 import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
+import { TOOL_SUBCONTRATA, convertirSubcontrata } from "./subcontrata.js";
 
 const MAX_HISTORY = 20;
 const MAX_TEXT = 8000;
 const MAX_IMAGE_B64 = 6_000_000; // ~4.5 MB
+const MAX_PDF_TOTAL_B64 = 9_000_000; // PDFs adjuntos en toda la conversación
 const TOKEN_DAYS = 30;
 
 export default {
@@ -109,10 +111,24 @@ async function chat(request, env, user) {
   if (!body || !Array.isArray(body.messages) || !body.messages.length) return json({ error: "Mensaje vacío" }, 400);
 
   // Historial: solo texto, alternando usuario/DAN, terminando en el técnico
-  const history = body.messages.slice(-MAX_HISTORY).map((m) => ({
-    role: m.role === "assistant" ? "assistant" : "user",
-    content: String(m.content || "").slice(0, MAX_TEXT) || "(sin texto)",
-  }));
+  // Los PDF (ej. presupuestos de subcontrata) viajan con su mensaje en cada turno para que DAN los siga viendo
+  let pdfBytes = 0;
+  let hayPdf = false;
+  const history = [];
+  for (const m of body.messages.slice(-MAX_HISTORY)) {
+    const role = m.role === "assistant" ? "assistant" : "user";
+    const text = String(m.content || "").slice(0, MAX_TEXT) || "(sin texto)";
+    const f = m.file;
+    if (role === "user" && f && f.media_type === "application/pdf" && typeof f.data === "string") {
+      pdfBytes += f.data.length;
+      if (pdfBytes > MAX_PDF_TOTAL_B64) return json({ error: "El PDF es demasiado grande." }, 400);
+      hayPdf = true;
+      history.push({ role, content: [
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data } },
+        { type: "text", text },
+      ] });
+    } else history.push({ role, content: text });
+  }
   while (history.length && history[0].role !== "user") history.shift();
   const last = history[history.length - 1];
   if (!last || last.role !== "user") return json({ error: "El último mensaje debe ser del técnico" }, 400);
@@ -143,13 +159,14 @@ async function chat(request, env, user) {
   } else {
     params = {
       model: env.MODEL_MAIN || "claude-sonnet-5-5",
-      max_tokens: 8000,
+      max_tokens: hayPdf ? 16000 : 8000,
       system,
-      output_config: { effort: img ? "medium" : "low" },
+      output_config: { effort: img || hayPdf ? "medium" : "low" },
       tools: [
         { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
         TOOL_PRESUPUESTO,
         TOOL_PARTE,
+        TOOL_SUBCONTRATA,
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -193,12 +210,14 @@ async function chat(request, env, user) {
         }
         continue;
       }
-      if (block.name !== TOOL_PRESUPUESTO.name) {
+      if (block.name !== TOOL_PRESUPUESTO.name && block.name !== TOOL_SUBCONTRATA.name) {
         results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Herramienta desconocida" });
         continue;
       }
       try {
-        const out = await crearPresupuesto(env, block.input, user);
+        const out = block.name === TOOL_SUBCONTRATA.name
+          ? await convertirSubcontrata(env, block.input, user)
+          : await crearPresupuesto(env, block.input, user);
         if (out.error) {
           results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
         } else {
