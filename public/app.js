@@ -31,6 +31,8 @@ let analyser = null, analyserData = null, audioCtx = null, fakeSpeech = false;
 
 function setMode(m) {
   mode = m;
+  const sb = document.getElementById("btnStopVoice");
+  if (sb) sb.classList.toggle("hidden", m !== "speaking");
   stage.className = "stage " + m;
   stateLabel.textContent = LABELS[m];
 }
@@ -84,6 +86,17 @@ function unlockAudio() {
 }
 document.addEventListener("pointerdown", unlockAudio, { capture: true });
 
+// Para no leer textos largos enteros: si es largo, DAN dice solo el principio y la pregunta final
+function speechVersion(t) {
+  if (t.length <= 320) return t;
+  const sentences = t.match(/[^.!?¿¡]*[.!?]+|[^.!?]+$/g) || [t];
+  let head = "";
+  for (const x of sentences) { if ((head + x).length > 220) break; head += x; }
+  if (!head) head = t.slice(0, 200) + ".";
+  const lastQ = (t.match(/¿[^?]*\?\s*$/) || [""])[0];
+  return (head.trim() + " Lo tienes en pantalla. " + (lastQ && !head.includes(lastQ) ? lastQ : "")).trim();
+}
+
 function plainForSpeech(text) {
   return text
     .replace(/```[\s\S]*?```/g, " ")
@@ -111,7 +124,12 @@ function onSpeechDone() {
 
 async function speak(text) {
   if (!store.voice) { onSpeechDone(); return; }
-  const clean = plainForSpeech(text).slice(0, 2500);
+  // Resúmenes y listas (4 líneas o más): solo se dice la pregunta final, el resto se lee en pantalla
+  const lines = text.split("\n").filter((l) => l.trim());
+  const q = (lines.at(-1) || "").trim();
+  const clean = lines.length >= 4
+    ? plainForSpeech("Te lo dejo en pantalla. " + (/\?$/.test(q) ? q : ""))
+    : speechVersion(plainForSpeech(text));
   if (!clean) { onSpeechDone(); return; }
   if (azureVoice) {
     try {
@@ -147,8 +165,9 @@ function speakBrowser(text) {
   speechSynthesis.speak(u);
 }
 
-// Tocar el núcleo calla a DAN
+// Tocar el núcleo o el botón "Callar" calla a DAN
 core.addEventListener("click", stopSpeaking);
+$("btnStopVoice").onclick = () => { conversa = false; stopSpeaking(); };
 
 // ---------------- API ----------------
 async function api(path, body, raw = false) {
@@ -210,7 +229,12 @@ function addMessage(role, text, opts = {}) {
     div.appendChild(b);
   }
   log.appendChild(div);
-  log.scrollTop = log.scrollHeight;
+  document.body.classList.add("chatting");
+  // Las respuestas de DAN se muestran desde el principio; lo del técnico, abajo del todo
+  requestAnimationFrame(() => {
+    if (role === "user" || opts.toBottom) log.scrollTop = log.scrollHeight;
+    else log.scrollTop = Math.max(0, div.offsetTop - log.offsetTop - 6);
+  });
   return div;
 }
 
@@ -241,6 +265,7 @@ function budgetCard(pr) {
 
 function renderHistory() {
   log.innerHTML = "";
+  document.body.classList.toggle("chatting", history.length > 0);
   if (!history.length) {
     log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Enviar foto</b> o <b>Escribir</b>.</div>`;
     return;
@@ -253,6 +278,7 @@ async function send(text) {
   if (busy) return;
   if (!text && !pendingPhoto) return;
   stopSpeaking();
+  document.querySelectorAll(".quick").forEach((q) => q.remove());
   busy = true;
   setButtons(false);
   const photo = pendingPhoto;
@@ -272,6 +298,7 @@ async function send(text) {
     addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
     setMode("idle");
     if (data.parte) { conversa = false; openParte(data.parte); }
+    else maybeQuickReplies(data.text);
     speak(data.text);
   } catch (e) {
     history.pop();
@@ -287,6 +314,27 @@ async function send(text) {
 function setButtons(on) {
   for (const id of ["btnTalk", "btnPhoto", "btnParte"]) $(id).disabled = !on;
   document.querySelector(".send").disabled = !on;
+}
+
+// Botones rápidos cuando DAN pide confirmación (no hace falta escuchar todo el resumen)
+const CONFIRM_RE = /(lo genero|lo env[ií]o|genero y env|est[aá] (todo )?bien|es correcto|lo confirmas|confirmas|¿env[ií]o|¿lo preparo|¿preparo el parte|¿todo correcto)/i;
+function maybeQuickReplies(text) {
+  const tail = text.slice(-220);
+  if (!/\?\s*$/.test(text.trim()) || !CONFIRM_RE.test(tail)) return;
+  const last = log.lastElementChild;
+  if (!last) return;
+  const row = document.createElement("div");
+  row.className = "quick";
+  const yes = document.createElement("button");
+  yes.className = "btn primary";
+  yes.textContent = "✔ Sí, enviar";
+  yes.onclick = () => { row.remove(); stopSpeaking(); send("Sí, adelante."); };
+  const fix = document.createElement("button");
+  fix.className = "btn";
+  fix.textContent = "✏️ Corregir";
+  fix.onclick = () => { row.remove(); stopSpeaking(); startListening(false); };
+  row.append(yes, fix);
+  last.appendChild(row);
 }
 
 // ---------------- Escribir ----------------

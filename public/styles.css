@@ -130,3 +130,11 @@ body.typing .stage { --stage: min(60vw, 26vh); }
 .firma-row input { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(5,15,30,.9); color: var(--text); font-size: 16px; }
 .sheet-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 10px; }
 .sheet-actions .btn { min-height: 50px; font-size: 16px; }
+/* Modo conversación: el núcleo se hace pequeño y el texto gana espacio */
+body.chatting .stage { --stage: min(38vw, 19vh, 220px); }
+body.chatting .state-label { font-size: 9px; bottom: 0; letter-spacing: .15em; }
+body.chatting.typing .stage { --stage: min(26vw, 13vh); }
+.quick { display: flex; gap: 8px; margin-top: 8px; }
+.quick .btn { flex: 1; min-height: 44px; font-size: 15px; }
+.stop-voice { width: 100%; margin-bottom: 6px; min-height: 42px; border-color: #ff8a5c; color: #ffd0b8; font-size: 15px; }
+body.chatting .state-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 8px; letter-spacing: .1em; }
