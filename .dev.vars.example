@@ -1,0 +1,4 @@
+# Copia este archivo como .dev.vars para probar en local (nunca lo subas)
+TECNICOS="Alfonso:1111, Mireya:2222"
+ANTHROPIC_API_KEY="pon-aqui-la-clave"
+AZURE_SPEECH_KEY=""

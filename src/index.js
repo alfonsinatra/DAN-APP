@@ -1,0 +1,208 @@
+// D.A.N. - servidor (Cloudflare Worker)
+// Rutas:  POST /api/login   POST /api/chat   POST /api/tts   GET /api/status
+// El resto (la app) lo sirve Cloudflare desde /public.
+
+import Anthropic from "@anthropic-ai/sdk";
+import { SYSTEM_PROMPT } from "./prompt.js";
+
+const MAX_HISTORY = 20;
+const MAX_TEXT = 4000;
+const MAX_IMAGE_B64 = 6_000_000; // ~4.5 MB
+const TOKEN_DAYS = 30;
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    try {
+      if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
+      const user = await checkToken(request, env);
+      if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
+      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY });
+      if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
+      if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
+      return json({ error: "Ruta no encontrada" }, 404);
+    } catch (err) {
+      console.error("Error", err?.status, err?.message);
+      return json({ error: friendlyError(err) }, 500);
+    }
+  },
+};
+
+// ---------- Acceso por técnico ----------
+
+// TECNICOS = "Alfonso:1234, Mireya:5678"  (también vale separar con ; o saltos de línea)
+function parseTecnicos(env) {
+  const out = new Map();
+  for (const part of String(env.TECNICOS || "").split(/[,;\n]+/)) {
+    const i = part.lastIndexOf(":");
+    if (i < 1) continue;
+    const name = part.slice(0, i).trim();
+    const code = part.slice(i + 1).trim();
+    if (name && code) out.set(code, name);
+  }
+  return out;
+}
+
+async function hmac(env, data) {
+  // La clave depende de la lista de técnicos: si se cambia un código, sus sesiones caducan.
+  const secret = `${env.TECNICOS || ""}|${env.ANTHROPIC_API_KEY || ""}`;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  return b64url(new Uint8Array(sig));
+}
+
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function login(request, env) {
+  const { codigo } = await request.json().catch(() => ({}));
+  const tecnicos = parseTecnicos(env);
+  if (!tecnicos.size) return json({ error: "No hay técnicos configurados (falta TECNICOS en Cloudflare)." }, 500);
+  const name = tecnicos.get(String(codigo || "").trim());
+  if (!name) {
+    await new Promise((r) => setTimeout(r, 800)); // frena intentos a ciegas
+    return json({ error: "Código incorrecto" }, 401);
+  }
+  const exp = Date.now() + TOKEN_DAYS * 86400_000;
+  const payload = `${b64url(new TextEncoder().encode(name))}.${exp}`;
+  return json({ token: `${payload}.${await hmac(env, payload)}`, nombre: name });
+}
+
+async function checkToken(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.replace(/^Bearer\s+/i, "");
+  const [n, exp, sig] = token.split(".");
+  if (!n || !exp || !sig || Number(exp) < Date.now()) return null;
+  if ((await hmac(env, `${n}.${exp}`)) !== sig) return null;
+  const name = new TextDecoder().decode(Uint8Array.from(atob(n.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
+  // Si el técnico ya no está en la lista, se le cierra la sesión
+  return [...parseTecnicos(env).values()].includes(name) ? name : null;
+}
+
+// ---------- Chat con Claude ----------
+
+const SIMPLE = /^\s*(hola|buenas|buenos d[ií]as|buenas tardes|buenas noches|gracias|muchas gracias|vale|ok|okay|perfecto|genial|adi[oó]s|hasta luego|qu[eé] tal)\b[\s!.,¡¿?]*$/i;
+
+async function chat(request, env, user) {
+  if (!env.ANTHROPIC_API_KEY) return json({ error: "Falta la clave ANTHROPIC_API_KEY en Cloudflare." }, 500);
+  const body = await request.json().catch(() => null);
+  if (!body || !Array.isArray(body.messages) || !body.messages.length) return json({ error: "Mensaje vacío" }, 400);
+
+  // Historial: solo texto, alternando usuario/DAN, terminando en el técnico
+  const history = body.messages.slice(-MAX_HISTORY).map((m) => ({
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: String(m.content || "").slice(0, MAX_TEXT) || "(sin texto)",
+  }));
+  while (history.length && history[0].role !== "user") history.shift();
+  const last = history[history.length - 1];
+  if (!last || last.role !== "user") return json({ error: "El último mensaje debe ser del técnico" }, 400);
+
+  const img = body.image;
+  if (img) {
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(img.media_type || "") || typeof img.data !== "string" || img.data.length > MAX_IMAGE_B64)
+      return json({ error: "La foto no es válida o es demasiado grande" }, 400);
+    last.content = [
+      { type: "image", source: { type: "base64", media_type: img.media_type, data: img.data } },
+      { type: "text", text: last.content === "(sin texto)" ? "Analiza esta foto." : last.content },
+    ];
+  }
+
+  const simple = !img && typeof last.content === "string" && SIMPLE.test(last.content);
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha de hoy: ${new Date().toISOString().slice(0, 10)}.`;
+
+  let params;
+  if (simple) {
+    params = {
+      model: env.MODEL_FAST || "claude-haiku-5-5",
+      max_tokens: 1000,
+      system,
+      output_config: { effort: "low" },
+      messages: history,
+    };
+  } else {
+    params = {
+      model: env.MODEL_MAIN || "claude-sonnet-5-5",
+      max_tokens: 8000,
+      system,
+      output_config: { effort: img ? "medium" : "low" },
+      tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } }],
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      messages: history,
+    };
+  }
+
+  const texts = [];
+  const cited = new Map();
+  const found = new Map();
+  let container;
+  let resp;
+  for (let i = 0; i < 5; i++) {
+    resp = await client.beta.messages.create(container ? { ...params, container } : params);
+    for (const block of resp.content) {
+      if (block.type === "text") {
+        texts.push(block.text);
+        for (const c of block.citations || []) if (c.url) cited.set(c.url, c.title || c.url);
+      } else if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+        for (const r of block.content) if (r.url) found.set(r.url, r.title || r.url);
+      }
+    }
+    if (resp.stop_reason !== "pause_turn") break;
+    container = resp.container?.id || container;
+    params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }] };
+  }
+
+  if (resp.stop_reason === "refusal") return json({ text: "No puedo ayudar con esa petición. Prueba a reformularla.", sources: [], model: params.model });
+  let text = texts.join("").trim();
+  if (!text) text = "No he podido generar una respuesta. Prueba de nuevo.";
+  if (resp.stop_reason === "max_tokens") text += "\n\n(Respuesta cortada por longitud. Pídeme que continúe.)";
+
+  const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
+  return json({ text, sources, model: resp.model || params.model });
+}
+
+function friendlyError(err) {
+  const s = err?.status;
+  if (s === 401) return "La clave del API de Anthropic no es válida.";
+  if (s === 402 || /credit|billing/i.test(err?.message || "")) return "No queda crédito en la cuenta de Anthropic.";
+  if (s === 429) return "Demasiadas peticiones seguidas. Espera unos segundos.";
+  if (s === 529 || s === 503) return "El servicio de IA está saturado. Prueba en un momento.";
+  return "Error del servidor. Prueba de nuevo.";
+}
+
+// ---------- Voz (Azure Speech) ----------
+
+async function tts(request, env) {
+  if (!env.AZURE_SPEECH_KEY) return json({ error: "Voz de Azure no configurada" }, 501);
+  const { text } = await request.json().catch(() => ({}));
+  const clean = String(text || "").slice(0, 2500).trim();
+  if (!clean) return json({ error: "Texto vacío" }, 400);
+  const esc = clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const voice = env.DAN_VOICE || "es-MX-JorgeNeural";
+  const ssml = `<speak version="1.0" xml:lang="es-ES" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${voice}"><prosody pitch="${env.DAN_PITCH || "-8Hz"}">${esc}</prosody></voice></speak>`;
+  const region = env.AZURE_SPEECH_REGION || "westeurope";
+  const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+    method: "POST",
+    headers: {
+      "Ocp-Apim-Subscription-Key": env.AZURE_SPEECH_KEY,
+      "Content-Type": "application/ssml+xml",
+      "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+      "User-Agent": "dan-app",
+    },
+    body: ssml,
+  });
+  if (!r.ok) {
+    console.error("Azure TTS", r.status, await r.text().catch(() => ""));
+    return json({ error: `Error de voz (${r.status})` }, 502);
+  }
+  return new Response(r.body, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}

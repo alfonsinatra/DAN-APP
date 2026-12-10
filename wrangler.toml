@@ -1,0 +1,24 @@
+# D.A.N. - Cloudflare Worker + archivos de la app (PWA)
+name = "dan"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[vars]
+# Región de Azure Speech (cámbiala si creas el recurso en otra región)
+AZURE_SPEECH_REGION = "westeurope"
+# Voz de DAN y tono (más grave = más negativo)
+DAN_VOICE = "es-MX-JorgeNeural"
+DAN_PITCH = "-8Hz"
+MODEL_MAIN = "claude-sonnet-5-5"
+MODEL_FAST = "claude-haiku-5-5"
+
+# SECRETOS (se ponen en el panel de Cloudflare, nunca aquí):
+#   ANTHROPIC_API_KEY  -> clave del API de Anthropic
+#   AZURE_SPEECH_KEY   -> clave de Azure Speech (voz)
+#   TECNICOS           -> lista de técnicos y códigos, ej:  Alfonso:1234, Mireya:5678

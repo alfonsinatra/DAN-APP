@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#050b16">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DAN">
+  <title>D.A.N. · DOTICS AND NANS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Acceso -->
+  <div id="login" class="overlay hidden">
+    <form id="loginForm" class="login-box">
+      <img src="/core.webp" alt="" class="login-core">
+      <h1>D.A.N.</h1>
+      <p class="sub">DOTICS // NANS INTEGRATED SYSTEM</p>
+      <input id="codigo" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Tu código de técnico" required>
+      <button type="submit" class="btn primary">Entrar</button>
+      <p id="loginError" class="error"></p>
+    </form>
+  </div>
+
+  <header class="top">
+    <div class="who"><span class="dot"></span><span id="userName">—</span></div>
+    <div class="top-actions">
+      <button id="btnVoice" class="icon-btn" title="Voz activada" aria-label="Voz">🔊</button>
+      <button id="btnNew" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">✚</button>
+      <button id="btnLogout" class="icon-btn" title="Salir" aria-label="Salir">⏻</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="stage" class="stage idle" aria-label="Núcleo de DAN">
+      <div class="hud"></div>
+      <svg class="rings" viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="r1" cx="50" cy="50" r="27" />
+        <circle class="r2" cx="50" cy="50" r="30.5" />
+        <circle class="r3" cx="50" cy="50" r="34" />
+      </svg>
+      <div class="ripple"></div>
+      <img id="core" class="core" src="/core.webp" alt="">
+      <div id="stateLabel" class="state-label">SYSTEM ONLINE // EN ESPERA</div>
+    </section>
+
+    <section id="log" class="log" aria-live="polite"></section>
+  </main>
+
+  <footer class="bottom">
+    <div id="compose" class="compose hidden">
+      <div id="photoChip" class="photo-chip hidden"><img id="photoPreview" alt="Foto"><button id="photoRemove" class="chip-x" aria-label="Quitar foto">✕</button></div>
+      <form id="textForm" class="text-row">
+        <textarea id="textInput" rows="1" placeholder="Escribe tu consulta…"></textarea>
+        <button type="submit" class="btn primary send" aria-label="Enviar">➤</button>
+      </form>
+    </div>
+    <div class="actions">
+      <button id="btnTalk" class="btn action"><span class="ico">🎙️</span><span>Hablar</span></button>
+      <button id="btnPhoto" class="btn action"><span class="ico">📷</span><span>Enviar foto</span></button>
+      <button id="btnWrite" class="btn action"><span class="ico">⌨️</span><span>Escribir</span></button>
+    </div>
+    <input id="fileInput" type="file" accept="image/*" capture="environment" hidden>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

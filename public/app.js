@@ -1,0 +1,412 @@
+// D.A.N. - app del técnico (PWA)
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get token() { return localStorage.getItem("dan_token"); },
+  set token(v) { v ? localStorage.setItem("dan_token", v) : localStorage.removeItem("dan_token"); },
+  get name() { return localStorage.getItem("dan_name") || ""; },
+  set name(v) { localStorage.setItem("dan_name", v || ""); },
+  get voice() { return localStorage.getItem("dan_voice") !== "off"; },
+  set voice(v) { localStorage.setItem("dan_voice", v ? "on" : "off"); },
+  get history() { try { return JSON.parse(localStorage.getItem("dan_history") || "[]"); } catch { return []; } },
+  set history(v) { localStorage.setItem("dan_history", JSON.stringify(v.slice(-40))); },
+};
+
+let history = store.history;
+let pendingPhoto = null; // { media_type, data, url }
+let busy = false;
+let azureVoice = true;
+
+// ---------------- Animación del núcleo ----------------
+const stage = $("stage"), core = $("core"), stateLabel = $("stateLabel");
+const LABELS = {
+  idle: "SYSTEM ONLINE // EN ESPERA",
+  listening: "ESCUCHANDO…",
+  thinking: "PROCESANDO…",
+  speaking: "DAN HABLANDO",
+};
+let mode = "idle", rot = 0, level = 0, t0 = performance.now();
+let analyser = null, analyserData = null, audioCtx = null, fakeSpeech = false;
+
+function setMode(m) {
+  mode = m;
+  stage.className = "stage " + m;
+  stateLabel.textContent = LABELS[m];
+}
+
+function animate(now) {
+  const t = (now - t0) / 1000;
+  let target = 0, scale = 1, hue = 0;
+  if (mode === "idle") { scale = 1 + Math.sin(t * 1.3) * 0.015; rot += 0.03; }
+  else if (mode === "listening") { scale = 1 + Math.sin(t * 4) * 0.025; target = 0.25; rot += 0.1; }
+  else if (mode === "thinking") { rot += 2.2; scale = 1 + Math.sin(t * 6) * 0.02; target = 0.35; hue = -25 + Math.sin(t * 3) * 10; }
+  else if (mode === "speaking") {
+    if (analyser) {
+      analyser.getByteTimeDomainData(analyserData);
+      let sum = 0;
+      for (let i = 0; i < analyserData.length; i++) { const v = (analyserData[i] - 128) / 128; sum += v * v; }
+      target = Math.min(1, Math.sqrt(sum / analyserData.length) * 5);
+    } else if (fakeSpeech) {
+      target = 0.35 + 0.35 * Math.abs(Math.sin(t * 9) * Math.sin(t * 3.7));
+    }
+    rot += 0.25;
+  }
+  level += (target - level) * (mode === "speaking" ? 0.35 : 0.08);
+  if (mode === "speaking") scale = 1 + level * 0.12;
+  core.style.setProperty("--rot", (rot % 360).toFixed(2) + "deg");
+  core.style.setProperty("--scale", scale.toFixed(4));
+  core.style.setProperty("--glow", level.toFixed(3));
+  core.style.setProperty("--hue", hue.toFixed(1) + "deg");
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+// ---------------- Audio (voz de DAN) ----------------
+const player = new Audio();
+player.preload = "auto";
+let audioUnlocked = false;
+
+function unlockAudio() {
+  // iOS/Android necesitan un toque del usuario para permitir el sonido
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = audioCtx.createMediaElementSource(player);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    analyserData = new Uint8Array(analyser.fftSize);
+    src.connect(analyser);
+    analyser.connect(audioCtx.destination);
+  } catch { analyser = null; }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+}
+document.addEventListener("pointerdown", unlockAudio, { capture: true });
+
+function plainForSpeech(text) {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[*_#>`|]/g, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\n{2,}/g, ". ")
+    .replace(/\n/g, ", ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function stopSpeaking() {
+  player.pause();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  fakeSpeech = false;
+  if (mode === "speaking") setMode("idle");
+}
+
+async function speak(text) {
+  if (!store.voice) return;
+  const clean = plainForSpeech(text).slice(0, 2500);
+  if (!clean) return;
+  if (azureVoice) {
+    try {
+      const r = await api("/api/tts", { text: clean }, true);
+      if (r.status === 501) { azureVoice = false; return speakBrowser(clean); }
+      if (!r.ok) throw new Error("tts " + r.status);
+      const blob = await r.blob();
+      if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(blob);
+      if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
+      setMode("speaking");
+      player.onended = () => setMode("idle");
+      await player.play();
+      return;
+    } catch (e) {
+      console.warn("Voz Azure falló, uso la del navegador", e);
+    }
+  }
+  speakBrowser(clean);
+}
+
+function speakBrowser(text) {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "es-ES";
+  u.pitch = 0.7;
+  u.rate = 1.0;
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("es"));
+  const male = voices.find((v) => /jorge|alvaro|álvaro|pablo|diego|male|hombre/i.test(v.name));
+  if (male || voices[0]) u.voice = male || voices[0];
+  u.onstart = () => { fakeSpeech = true; setMode("speaking"); };
+  u.onend = u.onerror = () => { fakeSpeech = false; setMode("idle"); };
+  speechSynthesis.speak(u);
+}
+
+// Tocar el núcleo calla a DAN
+core.addEventListener("click", stopSpeaking);
+
+// ---------------- API ----------------
+async function api(path, body, raw = false) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + (store.token || "") },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401 && path !== "/api/login") { logout(); throw new Error("Sesión caducada"); }
+  if (raw) return r;
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Error " + r.status);
+  return data;
+}
+
+// ---------------- Conversación ----------------
+const log = $("log");
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function renderMarkdown(text) {
+  const lines = escapeHtml(text).split("\n");
+  let html = "", list = null;
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const raw of lines) {
+    const line = raw.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#{1,6}\s*(.*)$/, "<b>$1</b>");
+    let m;
+    if ((m = line.match(/^\s*[-•*]\s+(.*)$/))) { if (list !== "ul") { close(); html += "<ul>"; list = "ul"; } html += `<li>${m[1]}</li>`; }
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== "ol") { close(); html += "<ol>"; list = "ol"; } html += `<li>${m[1]}</li>`; }
+    else if (line.trim() === "") { close(); }
+    else { close(); html += `<p>${line}</p>`; }
+  }
+  close();
+  return html;
+}
+
+function addMessage(role, text, opts = {}) {
+  const empty = log.querySelector(".empty");
+  if (empty) empty.remove();
+  const div = document.createElement("div");
+  div.className = "msg " + (role === "user" ? "user" : "dan") + (opts.error ? " error" : "");
+  let html = "";
+  if (role !== "user") html += `<div class="tag">D.A.N.</div>`;
+  if (opts.photo) html += `<img class="thumb" src="${opts.photo}" alt="Foto enviada">`;
+  html += role === "user" ? `<p>${escapeHtml(text).replace(/\n/g, "<br>")}</p>` : renderMarkdown(text);
+  if (opts.sources && opts.sources.length) {
+    html += `<div class="sources">Fuentes:` + opts.sources.map((s) =>
+      `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">↗ ${escapeHtml(s.title || s.url)}</a>`).join("") + `</div>`;
+  }
+  div.innerHTML = html;
+  if (role !== "user" && !opts.error) {
+    const b = document.createElement("button");
+    b.className = "replay";
+    b.textContent = "🔊 Escuchar";
+    b.onclick = () => { stopSpeaking(); speak(text); };
+    div.appendChild(b);
+  }
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+function renderHistory() {
+  log.innerHTML = "";
+  if (!history.length) {
+    log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Enviar foto</b> o <b>Escribir</b>.</div>`;
+    return;
+  }
+  for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null });
+}
+
+async function send(text) {
+  text = (text || "").trim();
+  if (busy) return;
+  if (!text && !pendingPhoto) return;
+  stopSpeaking();
+  busy = true;
+  setButtons(false);
+  const photo = pendingPhoto;
+  clearPhoto();
+  const shown = text || "📷 (foto)";
+  addMessage("user", shown, { photo: photo && photo.url });
+  history.push({ role: "user", content: photo ? `[Foto adjunta] ${text}` : text });
+  store.history = history;
+  setMode("thinking");
+  try {
+    const payload = { messages: history.map(({ role, content }) => ({ role, content })) };
+    if (photo) payload.image = { media_type: photo.media_type, data: photo.data };
+    const data = await api("/api/chat", payload);
+    history.push({ role: "assistant", content: data.text, sources: data.sources || [] });
+    store.history = history;
+    addMessage("assistant", data.text, { sources: data.sources });
+    setMode("idle");
+    speak(data.text);
+  } catch (e) {
+    history.pop();
+    store.history = history;
+    addMessage("assistant", "⚠️ " + e.message, { error: true });
+    setMode("idle");
+  } finally {
+    busy = false;
+    setButtons(true);
+  }
+}
+
+function setButtons(on) {
+  for (const id of ["btnTalk", "btnPhoto"]) $(id).disabled = !on;
+  document.querySelector(".send").disabled = !on;
+}
+
+// ---------------- Escribir ----------------
+const compose = $("compose"), textInput = $("textInput");
+function openCompose(focus = true) {
+  compose.classList.remove("hidden");
+  document.body.classList.add("typing");
+  $("btnWrite").classList.add("active");
+  if (focus) setTimeout(() => textInput.focus(), 50);
+}
+function closeCompose() {
+  if (pendingPhoto) return;
+  compose.classList.add("hidden");
+  document.body.classList.remove("typing");
+  $("btnWrite").classList.remove("active");
+}
+$("btnWrite").onclick = () => (compose.classList.contains("hidden") ? openCompose() : closeCompose());
+$("textForm").onsubmit = (e) => {
+  e.preventDefault();
+  const t = textInput.value;
+  textInput.value = "";
+  autoGrow();
+  send(t);
+  if (!pendingPhoto) { textInput.blur(); closeCompose(); }
+};
+textInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !/Mobi|Android/i.test(navigator.userAgent)) { e.preventDefault(); $("textForm").requestSubmit(); }
+});
+function autoGrow() { textInput.style.height = "auto"; textInput.style.height = Math.min(textInput.scrollHeight, 120) + "px"; }
+textInput.addEventListener("input", autoGrow);
+
+// ---------------- Foto ----------------
+$("btnPhoto").onclick = () => $("fileInput").click();
+$("fileInput").onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    pendingPhoto = await resizeImage(file, 1568, 0.85);
+    $("photoPreview").src = pendingPhoto.url;
+    $("photoChip").classList.remove("hidden");
+    textInput.placeholder = "¿Qué quieres saber de la foto? (opcional)";
+    openCompose();
+  } catch {
+    addMessage("assistant", "⚠️ No he podido leer la foto.", { error: true });
+  }
+};
+$("photoRemove").onclick = () => { clearPhoto(); closeCompose(); };
+function clearPhoto() {
+  pendingPhoto = null;
+  $("photoChip").classList.add("hidden");
+  textInput.placeholder = "Escribe tu consulta…";
+}
+
+function resizeImage(file, max, quality) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      let { width: w, height: h } = img;
+      const k = Math.min(1, max / Math.max(w, h));
+      w = Math.round(w * k); h = Math.round(h * k);
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      const dataUrl = c.toDataURL("image/jpeg", quality);
+      resolve({ media_type: "image/jpeg", data: dataUrl.split(",")[1], url: dataUrl });
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+// ---------------- Hablar (reconocimiento de voz del navegador) ----------------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, finalText = "";
+
+$("btnTalk").onclick = () => {
+  if (listening) { rec && rec.stop(); return; }
+  if (!SR) {
+    addMessage("assistant", "⚠️ Este navegador no permite dictar por voz. Usa Chrome en Android o Safari en iPhone, o pulsa Escribir.", { error: true });
+    return;
+  }
+  stopSpeaking();
+  finalText = "";
+  rec = new SR();
+  rec.lang = "es-ES";
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.onstart = () => { listening = true; setMode("listening"); $("btnTalk").classList.add("active"); $("btnTalk").querySelector("span:last-child").textContent = "Parar"; };
+  rec.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+      else interim += ev.results[i][0].transcript;
+    }
+    stateLabel.textContent = (finalText + interim).slice(-60) || LABELS.listening;
+  };
+  rec.onerror = (ev) => {
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed")
+      addMessage("assistant", "⚠️ No tengo permiso para usar el micrófono. Actívalo en los ajustes del navegador.", { error: true });
+  };
+  rec.onend = () => {
+    listening = false;
+    $("btnTalk").classList.remove("active");
+    $("btnTalk").querySelector("span:last-child").textContent = "Hablar";
+    if (mode === "listening") setMode("idle");
+    const t = finalText.trim();
+    if (t || pendingPhoto) { send(t); if (!pendingPhoto) closeCompose(); }
+  };
+  rec.start();
+};
+
+// ---------------- Cabecera ----------------
+function paintVoice() { $("btnVoice").textContent = store.voice ? "🔊" : "🔇"; $("btnVoice").classList.toggle("off", !store.voice); }
+$("btnVoice").onclick = () => { store.voice = !store.voice; if (!store.voice) stopSpeaking(); paintVoice(); };
+$("btnNew").onclick = () => { stopSpeaking(); history = []; store.history = history; renderHistory(); };
+$("btnLogout").onclick = () => logout();
+
+// ---------------- Acceso ----------------
+function logout() {
+  store.token = null;
+  stopSpeaking();
+  $("login").classList.remove("hidden");
+}
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("loginError").textContent = "";
+  try {
+    const data = await api("/api/login", { codigo: $("codigo").value });
+    store.token = data.token;
+    if (store.name !== data.nombre) { history = []; store.history = history; }
+    store.name = data.nombre;
+    $("codigo").value = "";
+    start();
+  } catch (err) {
+    $("loginError").textContent = err.message;
+  }
+};
+
+async function start() {
+  $("login").classList.add("hidden");
+  $("userName").textContent = store.name;
+  paintVoice();
+  renderHistory();
+  try {
+    const r = await fetch("/api/status", { headers: { Authorization: "Bearer " + store.token } });
+    if (r.status === 401) return logout();
+    const s = await r.json();
+    azureVoice = !!s.voz;
+  } catch {}
+}
+
+if (store.token) start(); else logout();
+if ("speechSynthesis" in window) speechSynthesis.getVoices();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
