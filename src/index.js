@@ -5,6 +5,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
 import { TOOL_PRESUPUESTO, crearPresupuesto } from "./presupuesto.js";
+import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
 
 const MAX_HISTORY = 20;
 const MAX_TEXT = 8000;
@@ -22,6 +23,10 @@ export default {
       if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY });
       if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
       if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
+      if (url.pathname === "/api/parte" && request.method === "POST") {
+        const out = await finalizarParte(env, await request.json().catch(() => null), user);
+        return json(out.status === 200 ? out : { error: out.error }, out.status);
+      }
       return json({ error: "Ruta no encontrada" }, 404);
     } catch (err) {
       console.error("Error", err?.status, err?.message);
@@ -143,6 +148,7 @@ async function chat(request, env, user) {
       tools: [
         { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
         TOOL_PRESUPUESTO,
+        TOOL_PARTE,
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -154,6 +160,7 @@ async function chat(request, env, user) {
   const cited = new Map();
   const found = new Map();
   const presupuestos = [];
+  let parte = null;
   let container;
   let resp;
   for (let i = 0; i < 8; i++) {
@@ -176,6 +183,15 @@ async function chat(request, env, user) {
     const results = [];
     for (const block of resp.content) {
       if (block.type !== "tool_use") continue;
+      if (block.name === TOOL_PARTE.name) {
+        const out = prepararParte(block.input, user);
+        if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
+        else {
+          parte = out.parte;
+          results.push({ type: "tool_result", tool_use_id: block.id, content: "Parte preparado. La app ya está mostrando al técnico la pantalla para hacer las fotos (mínimo 2) y recoger la firma del cliente. Díselo en una frase corta." });
+        }
+        continue;
+      }
       if (block.name !== TOOL_PRESUPUESTO.name) {
         results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Herramienta desconocida" });
         continue;
@@ -203,7 +219,7 @@ async function chat(request, env, user) {
   if (resp.stop_reason === "max_tokens") text += "\n\n(Respuesta cortada por longitud. Pídeme que continúe.)";
 
   const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
-  return json({ text, sources, presupuestos, model: resp.model || params.model });
+  return json({ text, sources, presupuestos, parte, model: resp.model || params.model });
 }
 
 function friendlyError(err) {

@@ -63,9 +63,33 @@
       <button id="btnTalk" class="btn action"><span class="ico">🎙️</span><span>Hablar</span></button>
       <button id="btnPhoto" class="btn action"><span class="ico">📷</span><span>Enviar foto</span></button>
       <button id="btnWrite" class="btn action"><span class="ico">⌨️</span><span>Escribir</span></button>
+      <button id="btnParte" class="btn action"><span class="ico">📋</span><span>Parte</span></button>
     </div>
     <input id="fileInput" type="file" accept="image/*" capture="environment" hidden>
+    <input id="parteFotoInput" type="file" accept="image/*" capture="environment" hidden>
   </footer>
+
+  <!-- Cierre del parte: fotos + firma -->
+  <div id="partePanel" class="overlay sheet hidden">
+    <div class="sheet-box">
+      <h2>📋 Parte de trabajo</h2>
+      <div id="parteResumen" class="parte-resumen"></div>
+      <h3>1. Fotos <span id="fotoCount" class="muted">(0 de mínimo 2)</span></h3>
+      <div id="parteFotos" class="parte-fotos"></div>
+      <button id="btnParteFoto" class="btn action wide"><span class="ico">📷</span><span>Hacer foto</span></button>
+      <h3>2. Firma del cliente</h3>
+      <canvas id="firma" class="firma"></canvas>
+      <div class="firma-row">
+        <input id="firmaNombre" type="text" placeholder="Nombre de quien firma">
+        <button id="btnFirmaBorrar" class="btn">Borrar</button>
+      </div>
+      <p id="parteError" class="error"></p>
+      <div class="sheet-actions">
+        <button id="btnParteCancelar" class="btn">Cancelar</button>
+        <button id="btnParteEnviar" class="btn primary" disabled>Enviar parte</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/app.js"></script>
 </body>

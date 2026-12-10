@@ -103,10 +103,16 @@ function stopSpeaking() {
   if (mode === "speaking") setMode("idle");
 }
 
+// Modo conversación (partes): cuando DAN termina de hablar, se vuelve a abrir el micrófono solo
+let conversa = false;
+function onSpeechDone() {
+  if (conversa && !busy && !listening && $("partePanel").classList.contains("hidden")) setTimeout(() => startListening(true), 250);
+}
+
 async function speak(text) {
-  if (!store.voice) return;
+  if (!store.voice) { onSpeechDone(); return; }
   const clean = plainForSpeech(text).slice(0, 2500);
-  if (!clean) return;
+  if (!clean) { onSpeechDone(); return; }
   if (azureVoice) {
     try {
       const r = await api("/api/tts", { text: clean }, true);
@@ -117,7 +123,7 @@ async function speak(text) {
       player.src = URL.createObjectURL(blob);
       if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
       setMode("speaking");
-      player.onended = () => setMode("idle");
+      player.onended = () => { setMode("idle"); onSpeechDone(); };
       await player.play();
       return;
     } catch (e) {
@@ -128,7 +134,7 @@ async function speak(text) {
 }
 
 function speakBrowser(text) {
-  if (!("speechSynthesis" in window)) return;
+  if (!("speechSynthesis" in window)) { onSpeechDone(); return; }
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "es-ES";
   u.pitch = 0.7;
@@ -137,7 +143,7 @@ function speakBrowser(text) {
   const male = voices.find((v) => /jorge|alvaro|álvaro|pablo|diego|male|hombre/i.test(v.name));
   if (male || voices[0]) u.voice = male || voices[0];
   u.onstart = () => { fakeSpeech = true; setMode("speaking"); };
-  u.onend = u.onerror = () => { fakeSpeech = false; setMode("idle"); };
+  u.onend = u.onerror = () => { fakeSpeech = false; setMode("idle"); onSpeechDone(); };
   speechSynthesis.speak(u);
 }
 
@@ -212,8 +218,8 @@ function budgetCard(pr) {
   const c = document.createElement("div");
   c.className = "budget";
   const ok = /^Enviado/.test(pr.correo || "");
-  c.innerHTML = `<div class="b-title">📄 Presupuesto ${escapeHtml(pr.numero)} · ${escapeHtml(pr.empresa)}</div>
-    <div>Total: <b>${escapeHtml(pr.total)}</b>${pr.precios_pendientes ? ` · <span class="warn">${pr.precios_pendientes} precio(s) pendiente(s)</span>` : ""}</div>
+  c.innerHTML = `<div class="b-title">📄 ${escapeHtml(pr.tipo || "Presupuesto")} ${escapeHtml(pr.numero)} · ${escapeHtml(pr.empresa)}</div>
+    <div>${pr.tipo ? "" : "Total: "}<b>${escapeHtml(pr.total)}</b>${pr.precios_pendientes ? ` · <span class="warn">${pr.precios_pendientes} precio(s) pendiente(s)</span>` : ""}</div>
     <div class="${ok ? "ok" : "warn"}">${ok ? "✔ " : "⚠️ "}${escapeHtml(pr.correo || "")}</div>`;
   if (pr.pdf) {
     const b = document.createElement("button");
@@ -223,7 +229,7 @@ function budgetCard(pr) {
       const bytes = Uint8Array.from(atob(pr.pdf), (ch) => ch.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
       const a = document.createElement("a");
-      a.href = url; a.target = "_blank"; a.rel = "noopener"; a.download = `Presupuesto-${pr.numero}.pdf`;
+      a.href = url; a.target = "_blank"; a.rel = "noopener"; a.download = `${pr.tipo || "Presupuesto"}-${pr.numero}.pdf`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     };
@@ -264,6 +270,7 @@ async function send(text) {
     store.history = history;
     addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
     setMode("idle");
+    if (data.parte) { conversa = false; openParte(data.parte); }
     speak(data.text);
   } catch (e) {
     history.pop();
@@ -277,7 +284,7 @@ async function send(text) {
 }
 
 function setButtons(on) {
-  for (const id of ["btnTalk", "btnPhoto"]) $(id).disabled = !on;
+  for (const id of ["btnTalk", "btnPhoto", "btnParte"]) $(id).disabled = !on;
   document.querySelector(".send").disabled = !on;
 }
 
@@ -373,9 +380,19 @@ function voiceFallback(msg) {
   openCompose();
 }
 
-$("btnTalk").onclick = async () => {
-  if (listening) { try { rec && rec.stop(); } catch {} return; }
+$("btnTalk").onclick = () => startListening(false);
+
+let starting = false;
+async function startListening(auto) {
+  if (listening) { if (!auto) { try { rec && rec.stop(); } catch {} } return; }
+  if (busy || starting) return;
+  starting = true;
+  try { await openMic(auto); } finally { starting = false; }
+}
+
+async function openMic(auto) {
   if (!SR) {
+    if (auto) return;
     voiceFallback("Este navegador no permite dictar por voz (usa Chrome en Android o Safari en iPhone).");
     return;
   }
@@ -407,7 +424,7 @@ $("btnTalk").onclick = async () => {
   };
   r.onerror = (ev) => {
     console.warn("Dictado:", ev.error);
-    if (ev.error === "no-speech" || ev.error === "aborted") return;
+    if (ev.error === "no-speech" || ev.error === "aborted" || auto) return;
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed")
       voiceFallback("No tengo permiso para usar el micrófono. Actívalo en los ajustes del navegador.");
     else voiceFallback(`El dictado ha fallado (${ev.error}). Vuelve a pulsar Hablar.`);
@@ -423,18 +440,154 @@ $("btnTalk").onclick = async () => {
   try {
     r.start();
     recWatchdog = setTimeout(() => {
-      if (!listening && rec === r) { try { r.abort(); } catch {} rec = null; resetTalk(); voiceFallback("No he podido abrir el micrófono."); }
+      if (!listening && rec === r) { try { r.abort(); } catch {} rec = null; resetTalk(); if (!auto) voiceFallback("No he podido abrir el micrófono."); }
     }, 4000);
   } catch (e) {
     rec = null; resetTalk();
-    voiceFallback("No he podido abrir el micrófono.");
+    if (!auto) voiceFallback("No he podido abrir el micrófono.");
+  }
+}
+
+
+// ---------------- Partes de trabajo ----------------
+let parteActual = null, parteFotos = [];
+const INICIO_PARTE = "Vamos con el parte de trabajo. Cuéntame la avería: el cliente y la dirección, qué equipo es, qué le pasaba, qué has hecho, quién ha trabajado y cuántas horas.";
+
+$("btnParte").onclick = () => {
+  if (busy) return;
+  stopSpeaking();
+  history.push({ role: "user", content: "Quiero hacer un parte de trabajo." });
+  history.push({ role: "assistant", content: INICIO_PARTE });
+  store.history = history;
+  addMessage("user", "📋 Parte de trabajo");
+  addMessage("assistant", INICIO_PARTE);
+  conversa = true;
+  speak(INICIO_PARTE);
+};
+
+function openParte(p) {
+  parteActual = p;
+  parteFotos = [];
+  $("parteResumen").innerHTML =
+    `<b>${escapeHtml(p.cliente)}</b> · ${escapeHtml(p.direccion_servicio)}, ${escapeHtml(p.localidad)}<br>` +
+    `${escapeHtml(p.equipo)} · ${escapeHtml(p.tipo_servicio)} · <b>${escapeHtml(p.estado)}</b><br>` +
+    `Técnicos: ${escapeHtml(p.tecnicos.join(", "))} · ${escapeHtml(String(p.horas_totales))} h totales`;
+  $("firmaNombre").value = p.contacto || "";
+  $("parteError").textContent = "";
+  renderFotos();
+  $("partePanel").classList.remove("hidden");
+  setupFirma();
+  clearFirma();
+}
+
+function renderFotos() {
+  const box = $("parteFotos");
+  box.innerHTML = "";
+  parteFotos.forEach((f, i) => {
+    const d = document.createElement("div");
+    d.innerHTML = `<img src="${f.url}" alt="Foto ${i + 1}"><button class="chip-x" aria-label="Quitar">✕</button>`;
+    d.querySelector("button").onclick = () => { parteFotos.splice(i, 1); renderFotos(); };
+    box.appendChild(d);
+  });
+  $("fotoCount").textContent = `(${parteFotos.length} de mínimo 2)`;
+  updateEnviar();
+}
+
+$("btnParteFoto").onclick = () => $("parteFotoInput").click();
+$("parteFotoInput").onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (parteFotos.length >= 8) { $("parteError").textContent = "Máximo 8 fotos."; return; }
+  try { parteFotos.push(await resizeImage(file, 1280, 0.8)); renderFotos(); }
+  catch { $("parteError").textContent = "No he podido leer la foto."; }
+};
+
+// Firma en pantalla
+const firmaCanvas = $("firma");
+let firmaCtx = null, firmaHecha = false, drawing = false, last = null;
+function setupFirma() {
+  const r = firmaCanvas.getBoundingClientRect();
+  const k = window.devicePixelRatio || 1;
+  firmaCanvas.width = Math.round(r.width * k);
+  firmaCanvas.height = Math.round(r.height * k);
+  firmaCtx = firmaCanvas.getContext("2d");
+  firmaCtx.scale(k, k);
+  firmaCtx.lineWidth = 2.4;
+  firmaCtx.lineCap = "round";
+  firmaCtx.lineJoin = "round";
+  firmaCtx.strokeStyle = "#0b1f4d";
+}
+function clearFirma() {
+  if (!firmaCtx) return;
+  firmaCtx.save(); firmaCtx.setTransform(1, 0, 0, 1, 0, 0);
+  firmaCtx.clearRect(0, 0, firmaCanvas.width, firmaCanvas.height); firmaCtx.restore();
+  firmaHecha = false; updateEnviar();
+}
+const pos = (ev) => { const r = firmaCanvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+firmaCanvas.addEventListener("pointerdown", (ev) => { drawing = true; last = pos(ev); firmaCanvas.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+firmaCanvas.addEventListener("pointermove", (ev) => {
+  if (!drawing) return;
+  const p = pos(ev);
+  firmaCtx.beginPath(); firmaCtx.moveTo(last.x, last.y); firmaCtx.lineTo(p.x, p.y); firmaCtx.stroke();
+  last = p;
+  if (!firmaHecha) { firmaHecha = true; updateEnviar(); }
+  ev.preventDefault();
+});
+const endDraw = () => { drawing = false; };
+firmaCanvas.addEventListener("pointerup", endDraw);
+firmaCanvas.addEventListener("pointercancel", endDraw);
+$("btnFirmaBorrar").onclick = clearFirma;
+
+function updateEnviar() { $("btnParteEnviar").disabled = !(parteFotos.length >= 2 && firmaHecha); }
+
+function firmaPNG() {
+  // Recorta y reduce la firma para que pese poco
+  const out = document.createElement("canvas");
+  const maxW = 600, k = Math.min(1, maxW / firmaCanvas.width);
+  out.width = Math.round(firmaCanvas.width * k); out.height = Math.round(firmaCanvas.height * k);
+  out.getContext("2d").drawImage(firmaCanvas, 0, 0, out.width, out.height);
+  return out.toDataURL("image/png").split(",")[1];
+}
+
+$("btnParteCancelar").onclick = () => {
+  $("partePanel").classList.add("hidden");
+  addMessage("assistant", "Parte cancelado. Los datos siguen en la conversación por si quieres retomarlo.");
+};
+
+$("btnParteEnviar").onclick = async () => {
+  const btn = $("btnParteEnviar");
+  btn.disabled = true; btn.textContent = "Enviando…";
+  $("parteError").textContent = "";
+  setMode("thinking");
+  try {
+    const data = await api("/api/parte", {
+      parte: parteActual,
+      fotos: parteFotos.map((f) => f.data),
+      firma: { png: firmaPNG(), nombre: $("firmaNombre").value.trim() },
+    });
+    $("partePanel").classList.add("hidden");
+    const ok = /^Enviado/.test(data.correo || "");
+    const txt = `Parte ${data.numero} terminado. ${ok ? "Lo he enviado a la oficina." : "Ojo: " + data.correo}`;
+    history.push({ role: "assistant", content: txt });
+    store.history = history;
+    const div = addMessage("assistant", txt);
+    div.insertBefore(budgetCard({ numero: data.numero, empresa: parteActual.empresa, total: `${parteFotos.length} fotos · firmado`, correo: data.correo, pdf: data.pdf, tipo: "Parte" }), div.querySelector(".replay"));
+    setMode("idle");
+    speak(txt);
+  } catch (e) {
+    $("parteError").textContent = e.message;
+    setMode("idle");
+  } finally {
+    btn.textContent = "Enviar parte";
+    updateEnviar();
   }
 };
 
 // ---------------- Cabecera ----------------
 function paintVoice() { $("btnVoice").textContent = store.voice ? "🔊" : "🔇"; $("btnVoice").classList.toggle("off", !store.voice); }
 $("btnVoice").onclick = () => { store.voice = !store.voice; if (!store.voice) stopSpeaking(); paintVoice(); };
-$("btnNew").onclick = () => { stopSpeaking(); history = []; store.history = history; renderHistory(); };
+$("btnNew").onclick = () => { stopSpeaking(); conversa = false; history = []; store.history = history; renderHistory(); };
 $("btnLogout").onclick = () => logout();
 
 // ---------------- Acceso ----------------
