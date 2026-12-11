@@ -6,7 +6,7 @@
 // Colores de Google: 1 Lavanda, 2 Salvia, 3 Uva, 4 Flamenco, 5 Plátano, 6 Mandarina, 7 Pavo real,
 // 8 Grafito, 9 Arándano, 10 Albahaca, 11 Tomate. "" = sin color (el del calendario).
 // 6 (zanahoria/mandarina) = trabajos subcontratados
-const COLORES_POR_DEFECTO = "4:Mireya, 3:Julián, 5:Alfonso, 1:Pavlo, 2:Sergio, 10:Sergio, 7:Vasyl, 6:Subcontrata";
+const COLORES_POR_DEFECTO = "4:Mireya, 3:Julián, 5:Alfonso, 1:Pavlo, 2:Sergio, 10:Sergio, 7:Vasyl, 9:Cristina, 6:Subcontrata";
 export const NOMBRE_COLOR = { 1: "lavanda", 2: "verde salvia", 3: "morado", 4: "rosa", 5: "amarillo", 6: "zanahoria", 7: "turquesa", 8: "gris", 9: "azul oscuro", 10: "verde esmeralda", 11: "rojo" };
 
 export function mapaColores(env) {
