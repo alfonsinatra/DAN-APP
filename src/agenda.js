@@ -5,8 +5,9 @@
 // COLORES_TECNICOS en Cloudflare, ej. "4:Mireya, 3:Julián, 5:Alfonso, 1:Pavlo, 2:Sergio, 10:Sergio, 7:Vasyl"
 // Colores de Google: 1 Lavanda, 2 Salvia, 3 Uva, 4 Flamenco, 5 Plátano, 6 Mandarina, 7 Pavo real,
 // 8 Grafito, 9 Arándano, 10 Albahaca, 11 Tomate. "" = sin color (el del calendario).
-const COLORES_POR_DEFECTO = "4:Mireya, 3:Julián, 5:Alfonso, 1:Pavlo, 2:Sergio, 10:Sergio, 7:Vasyl";
-export const NOMBRE_COLOR = { 1: "lavanda", 2: "verde salvia", 3: "morado", 4: "rosa", 5: "amarillo", 6: "naranja", 7: "turquesa", 8: "gris", 9: "azul oscuro", 10: "verde esmeralda", 11: "rojo" };
+// 6 (zanahoria/mandarina) = trabajos subcontratados
+const COLORES_POR_DEFECTO = "4:Mireya, 3:Julián, 5:Alfonso, 1:Pavlo, 2:Sergio, 10:Sergio, 7:Vasyl, 6:Subcontrata";
+export const NOMBRE_COLOR = { 1: "lavanda", 2: "verde salvia", 3: "morado", 4: "rosa", 5: "amarillo", 6: "zanahoria", 7: "turquesa", 8: "gris", 9: "azul oscuro", 10: "verde esmeralda", 11: "rojo" };
 
 export function mapaColores(env) {
   const m = {};
@@ -91,7 +92,7 @@ export const TOOL_AGENDA = {
     additionalProperties: false,
     required: ["tecnico", "desde", "dias"],
     properties: {
-      tecnico: { type: "string", description: "Nombre del técnico. Vacío = el técnico que pregunta. 'todos' = todas las citas, incluidas las sin asignar." },
+      tecnico: { type: "string", description: "Nombre del técnico. Vacío = el técnico que pregunta. 'todos' = todas las citas, incluidas las sin asignar. 'Subcontrata' = trabajos subcontratados (color zanahoria)." },
       desde: { type: "string", description: "Fecha inicial AAAA-MM-DD (hoy si no dicen otra cosa)." },
       dias: { type: "integer", description: "Número de días a consultar, de 1 a 14 (1 = solo ese día; semana = 7)." },
     },
