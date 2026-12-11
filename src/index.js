@@ -9,6 +9,7 @@ import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
 import { TOOL_SUBCONTRATA, convertirSubcontrata } from "./subcontrata.js";
 import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
+import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
 const MAX_TEXT = 8000;
@@ -19,6 +20,8 @@ const TOKEN_DAYS = 30;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Verificación de la app Android (pantalla completa sin barra del navegador)
+    if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     try {
       if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
@@ -36,6 +39,10 @@ export default {
       if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
       if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
       if (url.pathname === "/api/stt" && request.method === "POST") return await stt(request, env);
+      if (url.pathname === "/api/ubicacion" && request.method === "POST") {
+        const out = await recibirUbicacion(request, env, user);
+        return json(out.body, out.status);
+      }
       if (url.pathname === "/api/parte" && request.method === "POST") {
         const out = await finalizarParte(env, await request.json().catch(() => null), user);
         return json(out.status === 200 ? out : { error: out.error }, out.status);
@@ -179,6 +186,8 @@ async function chat(request, env, user) {
         TOOL_SUBCONTRATA,
         TOOL_AGENDA,
         TOOL_RECORDATORIOS,
+        TOOL_LOCALIZAR,
+        TOOL_MIS_CONSULTAS,
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -227,6 +236,16 @@ async function chat(request, env, user) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_LOCALIZAR.name || block.name === TOOL_MIS_CONSULTAS.name) {
+        const out = block.name === TOOL_LOCALIZAR.name ? await localizarTecnico(env, block.input, user) : await misConsultas(env, user);
+        if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
+        else {
+          const u = out.resultado.ultima_ubicacion;
+          if (u) cited.set(u.google_maps, `Ubicación de ${out.resultado.tecnico} en Google Maps (${u.hora})`);
+          results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        }
         continue;
       }
       if (block.name !== TOOL_PRESUPUESTO.name && block.name !== TOOL_SUBCONTRATA.name) {
@@ -334,6 +353,15 @@ async function tts(request, env) {
     return json({ error: `Error de voz (${r.status})` }, 502);
   }
   return new Response(r.body, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+}
+
+// Huella del certificado con el que se firma la app Android (variable ANDROID_SHA256, varias separadas por comas)
+function assetLinks(env) {
+  const fps = String(env.ANDROID_SHA256 || "").split(/[,\s]+/).filter(Boolean);
+  const body = fps.length
+    ? [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: env.ANDROID_PACKAGE || "es.dotics.dan", sha256_cert_fingerprints: fps } }]
+    : [];
+  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600" } });
 }
 
 function json(data, status = 200) {

@@ -24,6 +24,12 @@ REVIEW_EMAIL = "adm@dotics.es"
 # Remitente. Con onboarding@resend.dev solo se puede enviar al correo con el que se creó la cuenta de Resend.
 MAIL_FROM = "DAN <onboarding@resend.dev>"
 
+# App Android de DAN: huella del certificado de firma (para abrirla a pantalla completa) y localización
+ANDROID_SHA256 = "B5:D0:51:23:49:25:40:40:41:32:DF:B2:4F:AF:75:77:10:51:C4:44:B5:8F:71:4F:E1:36:73:A7:10:08:EE:FA"
+# Quién puede preguntar a DAN dónde está un técnico, y en qué horario se envía/consulta la ubicación
+UBICACION_PERMITIDOS = "Alfonso, Mireya, Julián"
+HORARIO_UBICACION = "L-V 08:00-19:00"
+
 # Workers AI: transcripción de voz (Whisper), funciona igual en iPhone y Android
 [ai]
 binding = "AI"
