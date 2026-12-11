@@ -72,8 +72,7 @@ public class SetupActivity extends Activity {
             vista("Ubicación en horario laboral",
                     "DOTICS usa esta app para conocer la ubicación de los técnicos SOLO en horario laboral (" + Dan.horario(this) + ").\n\n"
                             + "• Fuera de ese horario la app no pide tu ubicación.\n"
-                            + "• Solo pueden consultarla las personas autorizadas por la empresa.\n"
-                            + "• Cada vez que alguien la consulte te llegará un aviso al móvil.\n\n"
+                            + "• Solo pueden consultarla las personas autorizadas por la empresa.\n\n"
                             + "Pulsa Permitir y elige \"Mientras se usa la app\" (o \"Permitir\").",
                     "Permitir", v -> requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, RC_UBICACION),
                     "Ahora no", v -> { ahoraNo = true; paso(); });

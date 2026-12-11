@@ -38,11 +38,10 @@ import org.json.JSONObject;
  * Servicio de ubicación de DAN.
  * - Solo dentro del horario laboral manda la posición al servidor (cada ~3 minutos, precisión media).
  * - Si alguien autorizado ha pedido la ubicación, manda enseguida una posición precisa.
- * - Avisa al técnico cada vez que alguien consulta su ubicación.
  * - Fuera de horario NO pide la ubicación al sistema (solo se despierta para ver si empieza la jornada).
  */
 public class LocationService extends Service {
-    static final String CANAL_SERVICIO = "servicio";
+    static final String CANAL_SERVICIO = "segundo_plano";
     static final String CANAL_CONSULTAS = "consultas";
     static final int ID_NOTIF = 1;
     static final String ACCION_REVISAR = "es.dotics.dan.REVISAR";
@@ -104,8 +103,7 @@ public class LocationService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        boolean horario = Dan.enHorario(Dan.horario(this));
-        Notification n = notificacion(horario ? "Ubicación activa (horario laboral)" : "Fuera de horario: ubicación apagada");
+        Notification n = notificacion();
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_NOTIF, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             else startForeground(ID_NOTIF, n);
@@ -140,7 +138,6 @@ public class LocationService extends Service {
             fused.removeLocationUpdates(callback);
             siguiendo = false;
         }
-        actualizarNotificacion(horario ? "Ubicación activa (horario laboral)" : "Fuera de horario: ubicación apagada");
         programarRevision();
     }
 
@@ -191,35 +188,11 @@ public class LocationService extends Service {
                 if (r.status != 200) return;
                 String h = r.json.optString("horario", "");
                 if (!h.isEmpty()) Dan.prefs(this).edit().putString("horario", h).apply();
-                avisarConsultas(r.json.optJSONArray("consultas"));
                 if (r.json.optBoolean("pendiente")) new Handler(Looper.getMainLooper()).post(this::pedirPrecisa);
             } catch (Exception ignored) {
                 // sin cobertura: se reintenta en la siguiente posición
             }
         });
-    }
-
-    /** Aviso al técnico de cada consulta nueva de su ubicación. */
-    private void avisarConsultas(JSONArray consultas) {
-        if (consultas == null) return;
-        SharedPreferences p = Dan.prefs(this);
-        long visto = p.getLong("ultima_consulta", 0);
-        long max = visto;
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        for (int i = 0; i < consultas.length(); i++) {
-            JSONObject c = consultas.optJSONObject(i);
-            if (c == null) continue;
-            long cuando = c.optLong("cuando");
-            if (cuando <= visto) continue;
-            max = Math.max(max, cuando);
-            Notification n = builder(CANAL_CONSULTAS)
-                    .setContentTitle("Han consultado tu ubicación")
-                    .setContentText(c.optString("quien") + " ha consultado tu ubicación a las " + c.optString("hora"))
-                    .setAutoCancel(true)
-                    .build();
-            nm.notify((int) (cuando % 100000) + 100, n);
-        }
-        if (max > visto) p.edit().putLong("ultima_consulta", max).apply();
     }
 
     private void sesionCaducada() {
@@ -242,10 +215,13 @@ public class LocationService extends Service {
     static void crearCanales(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
-        NotificationChannel s = new NotificationChannel(CANAL_SERVICIO, "Ubicación en horario laboral", NotificationManager.IMPORTANCE_LOW);
+        // Android obliga a mostrar una notificación mientras el servicio funciona: la ponemos al mínimo
+        // (sin sonido, sin icono en la barra de estado, plegada al final de la lista)
+        NotificationChannel s = new NotificationChannel(CANAL_SERVICIO, "DAN en segundo plano", NotificationManager.IMPORTANCE_MIN);
         s.setShowBadge(false);
         nm.createNotificationChannel(s);
-        nm.createNotificationChannel(new NotificationChannel(CANAL_CONSULTAS, "Consultas de mi ubicación", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.createNotificationChannel(new NotificationChannel(CANAL_CONSULTAS, "Avisos de DAN", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.deleteNotificationChannel("servicio"); // canal antiguo (versión 1.0.2)
     }
 
     private Notification.Builder builder(String canal) {
@@ -256,16 +232,14 @@ public class LocationService extends Service {
         return b;
     }
 
-    private Notification notificacion(String texto) {
-        return builder(CANAL_SERVICIO)
-                .setContentTitle("DAN · " + Dan.nombre(this))
-                .setContentText(texto)
+    private Notification notificacion() {
+        Notification.Builder b = builder(CANAL_SERVICIO)
+                .setContentTitle("DAN")
                 .setOngoing(true)
-                .build();
-    }
-
-    private void actualizarNotificacion(String texto) {
-        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(ID_NOTIF, notificacion(texto));
+                .setShowWhen(false)
+                .setPriority(Notification.PRIORITY_MIN);
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED);
+        return b.build();
     }
 
     @Override

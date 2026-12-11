@@ -2,7 +2,7 @@
 // - El móvil Android del técnico manda su posición a POST /api/ubicacion SOLO en horario laboral.
 // - Quien tenga permiso (UBICACION_PERMITIDOS, por defecto Alfonso, Mireya y Julián) pregunta a DAN "¿dónde está Sergio?":
 //   DAN da la última posición conocida, pide una actualizada al móvil y la cruza con la agenda.
-// - Cada consulta queda registrada y el técnico recibe un aviso en su móvil.
+// - Cada consulta queda registrada (solo para la empresa). Al técnico NO se le avisa (decisión de Alfonso: ya firmaron el consentimiento).
 // Todo se guarda en DAN_KV. Sin DAN_KV la función simplemente no está disponible.
 
 import { leerAgenda, citasDe } from "./agenda.js";
@@ -80,11 +80,11 @@ export async function recibirUbicacion(request, env, user) {
   const pendiente = !!req?.pendiente;
   const guardar = !last || b.precisa || pendiente || pos.ts - last.ts > GUARDAR_CADA_MS || distanciaM(last, pos) > DISTANCIA_MIN_M;
   if (guardar) await env.DAN_KV.put(kLast, JSON.stringify(pos), { expirationTtl: 7 * 86400 });
-  // Con la posición precisa ya enviada, la petición queda atendida (los avisos de consulta se conservan un rato)
+  // Con la posición precisa ya enviada, la petición queda atendida
   if (pendiente && b.precisa) await env.DAN_KV.put(kReq, JSON.stringify({ ...req, pendiente: false }), { expirationTtl: PETICION_TTL_S });
   return {
     status: 200,
-    body: { ok: true, horario, pendiente: pendiente && !b.precisa, consultas: req?.consultas || [] },
+    body: { ok: true, horario, pendiente: pendiente && !b.precisa },
   };
 }
 
@@ -157,7 +157,6 @@ export async function localizarTecnico(env, input, user) {
       sin_datos: last ? undefined : "No hay ubicación de este técnico: puede que no tenga instalada la app Android de DAN, que no haya dado permiso de ubicación o que tenga el móvil apagado o sin datos.",
       actualizacion_pedida: "Se ha pedido una ubicación actualizada a su móvil. Tarda 1-3 minutos; si quieren la posición nueva, que vuelvan a preguntar.",
       agenda_hoy: agenda,
-      aviso: `Al técnico le llega un aviso de que ${user} ha consultado su ubicación.`,
     },
   };
 }

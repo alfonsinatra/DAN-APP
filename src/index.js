@@ -187,7 +187,6 @@ async function chat(request, env, user) {
         TOOL_AGENDA,
         TOOL_RECORDATORIOS,
         TOOL_LOCALIZAR,
-        TOOL_MIS_CONSULTAS,
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
