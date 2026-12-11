@@ -1,0 +1,32 @@
+# Compila la app Android de DAN (APK sin firmar; se firma fuera de GitHub) cuando cambia la carpeta android/.
+# No afecta a la app web ni a Cloudflare.
+name: App Android
+
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Compilar APK
+        working-directory: android
+        env:
+          DAN_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ../DAN-sin-firmar.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DAN-android
+          path: DAN-sin-firmar.apk

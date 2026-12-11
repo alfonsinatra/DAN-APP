@@ -1,0 +1,37 @@
+plugins { id "com.android.application" }
+
+// Versión: súbela en cada APK nuevo para que el móvil lo instale encima del anterior
+def vCode = (System.getenv("DAN_VERSION_CODE") ?: "1").toInteger()
+
+android {
+    namespace "es.dotics.dan"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "es.dotics.dan"
+        minSdk 24
+        targetSdk 35
+        versionCode vCode
+        versionName "1.0.${vCode}"
+        // Dirección de DAN (la misma que la app web)
+        buildConfigField "String", "DAN_URL", "\"https://dan-app.alfonsinatra.workers.dev\""
+        manifestPlaceholders = [hostName: "dan-app.alfonsinatra.workers.dev", launchUrl: "/"]
+    }
+
+    // El APK sale sin firmar de GitHub; se firma aparte con la clave de DOTICS (no está en el repo)
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
+    implementation "com.google.android.gms:play-services-location:21.3.0"
+}
