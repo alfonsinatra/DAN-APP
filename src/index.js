@@ -11,6 +11,7 @@ import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
+import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -20,6 +21,10 @@ const MAX_PDF_TOTAL_B64 = 9_000_000; // PDFs adjuntos en toda la conversación
 const TOKEN_DAYS = 30;
 
 export default {
+  // Cron de Cloudflare (wrangler.toml [triggers]): resumen semanal al administrador cada lunes
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // Verificación de la app Android (pantalla completa sin barra del navegador)
@@ -30,6 +35,20 @@ export default {
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
       if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user) });
+      if (url.pathname.startsWith("/api/ceo/")) {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        const b = await request.json().catch(() => ({}));
+        if (url.pathname === "/api/ceo/equipo") return json(await equipo(env));
+        if (url.pathname === "/api/ceo/estado") return json(await cambiarEstado(env, b.numero, b.estado));
+        if (url.pathname === "/api/ceo/presupuestos") {
+          const hoy = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+          const desde = new Date(Date.now() - (Math.min(365, parseInt(b.dias, 10) || 90) - 1) * 86400000).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+          return json(await embudo(env, desde, hoy));
+        }
+        if (url.pathname === "/api/ceo/resumen-semanal") return json(await resumenSemanal(env));
+        return json({ error: "Ruta no encontrada" }, 404);
+      }
       if (url.pathname === "/api/stats" || url.pathname === "/api/stats-email") {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         if (!env.DAN_KV) return json({ error: "Estadísticas no disponibles (falta KV)" }, 501);
@@ -38,8 +57,9 @@ export default {
         return json(url.pathname === "/api/stats" ? await resumen(env, dias) : await enviarResumen(env, dias, user));
       }
       if (url.pathname === "/api/agenda") {
-        const [ag, recordatorios] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => [])]);
-        return json({ ...ag, recordatorios });
+        const admin = esAdmin(env, user);
+        const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
+        return json({ ...ag, recordatorios, avisos });
       }
       if (url.pathname === "/api/recordatorio-hecho" && request.method === "POST") {
         const b = await request.json().catch(() => ({}));
@@ -60,6 +80,8 @@ export default {
         if (out.status === 200) {
           const emp = /-NAN-/.test(out.numero || "") ? "NANS" : "DOTICS";
           registrar(env, ctx, user, { partes: { [emp]: 1 }, usuarios: { [user]: { partes: 1 } } });
+          ctx?.waitUntil?.(registrarParte(env, out.registro).catch((e) => console.error("Registro parte", e?.message)));
+          delete out.registro;
         }
         return json(out.status === 200 ? out : { error: out.error }, out.status);
       }
@@ -204,7 +226,7 @@ async function chat(request, env, user, ctx) {
         TOOL_AGENDA,
         TOOL_RECORDATORIOS,
         TOOL_LOCALIZAR,
-        ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS] : []),
+        ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -252,9 +274,10 @@ async function chat(request, env, user, ctx) {
         }
         continue;
       }
-      if (block.name === TOOL_AGENDA.name || block.name === TOOL_RECORDATORIOS.name || block.name === TOOL_ESTADISTICAS.name) {
+      if ([TOOL_AGENDA.name, TOOL_RECORDATORIOS.name, TOOL_ESTADISTICAS.name, TOOL_EMPRESA.name].includes(block.name)) {
         const out = block.name === TOOL_AGENDA.name ? await consultarAgenda(env, block.input, user)
           : block.name === TOOL_ESTADISTICAS.name ? await estadisticasTool(env, block.input, user)
+          : block.name === TOOL_EMPRESA.name ? await datosEmpresa(env, block.input, user)
           : await gestionarRecordatorios(env, block.input, user);
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
@@ -286,6 +309,7 @@ async function chat(request, env, user, ctx) {
           const empresa = out.resultado.empresa;
           const aC = (s) => Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0;
           if (block.name === TOOL_SUBCONTRATA.name) registrarUso(uso, { subcontratas: { n: 1, coste_c: aC(out.resultado.coste_subcontrata), venta_c: aC(out.resultado.venta_base) } });
+          ctx?.waitUntil?.(registrarPresupuesto(env, { ...out.resultado, cliente: block.input?.cliente?.nombre, titulo: block.input?.titulo }, user, block.name === TOOL_SUBCONTRATA.name).catch((e) => console.error("Registro presupuesto", e?.message)));
           registrarUso(uso, { presupuestos: { [empresa]: { n: 1, base_c: aC(out.resultado.venta_base || out.resultado.base) } }, usuarios: { [user]: { presupuestos: 1 } } });
           results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         }

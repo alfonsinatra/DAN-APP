@@ -49,3 +49,7 @@ binding = "DAN_KV"
 # Registros de errores visibles en Cloudflare (Workers > dan-app > Logs)
 [observability]
 enabled = true
+
+# Resumen semanal al administrador: lunes 07:00 UTC (08:00 en invierno, 09:00 en verano, hora de Madrid)
+[triggers]
+crons = ["0 7 * * 1"]

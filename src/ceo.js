@@ -1,0 +1,210 @@
+// Funciones de administrador (CEO): registro de presupuestos y partes, embudo de presupuestos,
+// horas por técnico, preguntas libres sobre la empresa, avisos, mapa del equipo y resumen semanal.
+// Todo solo para el administrador (ADMINS). Se guarda en DAN_KV por meses: reg:pres:AAAA-MM y reg:parte:AAAA-MM.
+import { esAdmin } from "./recordatorios.js";
+import { eur } from "./presupuesto.js";
+import { resumen } from "./estadisticas.js";
+
+const TZ = "Europe/Madrid";
+const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
+const mes = (iso) => iso.slice(0, 7);
+const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const aC = (s) => (typeof s === "number" ? Math.round(s * 100) : Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0);
+const TTL = 60 * 60 * 24 * 800; // ~2 años
+const ESTADOS = ["pendiente", "aceptado", "rechazado"];
+
+function diasEntre(a, b) { return Math.round((new Date(b + "T12:00:00Z") - new Date(a + "T12:00:00Z")) / 86400000); }
+function mesesEntre(desde, hasta) {
+  const out = [];
+  let [y, m] = desde.slice(0, 7).split("-").map(Number);
+  const [y2, m2] = hasta.slice(0, 7).split("-").map(Number);
+  while (y < y2 || (y === y2 && m <= m2)) { out.push(`${y}-${String(m).padStart(2, "0")}`); if (++m > 12) { m = 1; y++; } if (out.length > 36) break; }
+  return out;
+}
+async function leerMes(env, tipo, m) { return (await env.DAN_KV.get(`reg:${tipo}:${m}`, "json").catch(() => null)) || []; }
+async function leerRango(env, tipo, desde, hasta) {
+  const listas = await Promise.all(mesesEntre(desde, hasta).map((m) => leerMes(env, tipo, m)));
+  return listas.flat().filter((r) => r.fecha >= desde && r.fecha <= hasta);
+}
+
+// ---------- Registro (lo llama el servidor al crear presupuestos y partes) ----------
+
+export async function registrarPresupuesto(env, r, tecnico, subcontrata) {
+  if (!env.DAN_KV) return;
+  const fecha = hoyMadrid();
+  const reg = {
+    numero: r.numero, empresa: r.empresa, fecha, tecnico,
+    cliente: r.cliente || "", titulo: r.titulo || "",
+    base_c: aC(r.venta_base || r.base), coste_c: subcontrata ? aC(r.coste_subcontrata) : null,
+    subcontrata: !!subcontrata, estado: "pendiente", estado_fecha: fecha,
+  };
+  const key = `reg:pres:${mes(fecha)}`;
+  const lista = await leerMes(env, "pres", mes(fecha));
+  lista.push(reg);
+  await env.DAN_KV.put(key, JSON.stringify(lista), { expirationTtl: TTL });
+  await env.DAN_KV.put(`reg:presidx:${r.numero}`, mes(fecha), { expirationTtl: TTL });
+}
+
+export async function registrarParte(env, r) {
+  if (!env.DAN_KV || !r) return;
+  const fecha = hoyMadrid();
+  const lista = await leerMes(env, "parte", mes(fecha));
+  lista.push({ ...r, fecha });
+  await env.DAN_KV.put(`reg:parte:${mes(fecha)}`, JSON.stringify(lista), { expirationTtl: TTL });
+}
+
+export async function cambiarEstado(env, numero, estado) {
+  if (!ESTADOS.includes(estado)) return { error: `Estado no válido. Usa: ${ESTADOS.join(", ")}.` };
+  const m = await env.DAN_KV.get(`reg:presidx:${String(numero).trim()}`);
+  if (!m) return { error: `No encuentro el presupuesto ${numero}.` };
+  const lista = await leerMes(env, "pres", m);
+  const p = lista.find((x) => x.numero === String(numero).trim());
+  if (!p) return { error: `No encuentro el presupuesto ${numero}.` };
+  p.estado = estado;
+  p.estado_fecha = hoyMadrid();
+  await env.DAN_KV.put(`reg:pres:${m}`, JSON.stringify(lista), { expirationTtl: TTL });
+  return { resultado: { numero: p.numero, cliente: p.cliente, estado } };
+}
+
+// ---------- Consultas ----------
+
+const fmtPres = (p) => ({ numero: p.numero, fecha: p.fecha, empresa: p.empresa, cliente: p.cliente, titulo: p.titulo, tecnico: p.tecnico,
+  importe: eur(p.base_c) + " €", ...(p.subcontrata ? { subcontrata: true, margen: eur(p.base_c - (p.coste_c || 0)) + " €" } : {}),
+  estado: p.estado, dias_desde: diasEntre(p.fecha, hoyMadrid()) });
+
+export async function embudo(env, desde, hasta) {
+  const lista = await leerRango(env, "pres", desde, hasta);
+  const por = (e) => lista.filter((p) => p.estado === e);
+  const suma = (l) => l.reduce((n, p) => n + (p.base_c || 0), 0);
+  const ac = por("aceptado"), re = por("rechazado"), pe = por("pendiente");
+  const cerrados = ac.length + re.length;
+  return {
+    desde, hasta, total: lista.length, importe_total: eur(suma(lista)) + " €",
+    aceptados: { n: ac.length, importe: eur(suma(ac)) + " €" },
+    rechazados: { n: re.length, importe: eur(suma(re)) + " €" },
+    pendientes: { n: pe.length, importe: eur(suma(pe)) + " €" },
+    tasa_aceptacion: cerrados ? Math.round((ac.length / cerrados) * 100) + " %" : "-",
+    pendientes_mas_de_7_dias: pe.filter((p) => diasEntre(p.fecha, hoyMadrid()) > 7).map(fmtPres),
+    lista: lista.slice().reverse().map(fmtPres),
+  };
+}
+
+export async function horasTecnicos(env, desde, hasta) {
+  const partes = await leerRango(env, "parte", desde, hasta);
+  const h = {};
+  for (const p of partes) for (const t of p.tecnicos || []) {
+    const k = String(t).trim();
+    h[k] = h[k] || { horas: 0, partes: 0 };
+    h[k].horas += Number(p.horas_por_tecnico) || 0;
+    h[k].partes++;
+  }
+  return { desde, hasta, partes: partes.length, por_tecnico: Object.entries(h).map(([tecnico, v]) => ({ tecnico, horas: Math.round(v.horas * 100) / 100, partes: v.partes })).sort((a, b) => b.horas - a.horas) };
+}
+
+// ---------- Herramienta para DAN (solo administrador) ----------
+
+export const TOOL_EMPRESA = {
+  name: "datos_empresa",
+  description:
+    "SOLO para el administrador. Consulta los presupuestos y partes de trabajo que se han hecho con DAN, y cambia el estado de un presupuesto. " +
+    "Úsala para preguntas como '¿cuánto hemos presupuestado a Serveo este año?', '¿qué presupuestos siguen pendientes?', '¿cuántas horas ha hecho Vasyl este mes?', " +
+    "o 'el presupuesto DAN-DOT-0005 lo han aceptado'. Los importes son sin IVA.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["accion", "desde", "hasta", "texto", "numero", "estado"],
+    properties: {
+      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado"] },
+      desde: { type: "string", description: "AAAA-MM-DD. Por defecto el 1 de enero del año actual." },
+      hasta: { type: "string", description: "AAAA-MM-DD. Por defecto hoy." },
+      texto: { type: "string", description: "Filtro opcional: cliente, técnico, empresa (DOTICS/NANS), estado o palabra del título. Vacío = todo." },
+      numero: { type: "string", description: "cambiar_estado: número del presupuesto (ej. DAN-DOT-0005). Vacío si no." },
+      estado: { type: "string", description: "cambiar_estado: pendiente, aceptado o rechazado. Vacío si no." },
+    },
+  },
+};
+
+export async function datosEmpresa(env, input, user) {
+  if (!esAdmin(env, user)) return { error: "Esta información solo la puede consultar el administrador." };
+  if (!env.DAN_KV) return { error: "No disponible (falta KV)." };
+  const hoy = hoyMadrid();
+  const desde = /^\d{4}-\d{2}-\d{2}$/.test(input?.desde || "") ? input.desde : hoy.slice(0, 4) + "-01-01";
+  const hasta = /^\d{4}-\d{2}-\d{2}$/.test(input?.hasta || "") ? input.hasta : hoy;
+  const f = norm(input?.texto);
+  const casa = (o) => !f || norm(Object.values(o).join(" ")).includes(f);
+  if (input?.accion === "cambiar_estado") return cambiarEstado(env, input.numero, norm(input.estado));
+  if (input?.accion === "horas_tecnicos") {
+    const r = await horasTecnicos(env, desde, hasta);
+    if (f) r.por_tecnico = r.por_tecnico.filter((t) => norm(t.tecnico).includes(f));
+    return { resultado: { ...r, nota: "Horas sacadas de los partes de trabajo enviados con DAN." } };
+  }
+  if (input?.accion === "partes") {
+    const partes = (await leerRango(env, "parte", desde, hasta)).filter(casa);
+    return { resultado: { desde, hasta, n: partes.length, horas_totales: partes.reduce((n, p) => n + (Number(p.horas_totales) || 0), 0), partes: partes.slice(-40).reverse() } };
+  }
+  const e = await embudo(env, desde, hasta);
+  if (f) {
+    const lista = e.lista.filter(casa);
+    const suma = lista.reduce((n, p) => n + aC(p.importe), 0);
+    return { resultado: { desde, hasta, filtro: input.texto, n: lista.length, importe: eur(suma) + " €", lista: lista.slice(0, 40) } };
+  }
+  return { resultado: { ...e, lista: e.lista.slice(0, 40), nota: "Solo incluye presupuestos hechos con DAN desde el 11-12-2026." } };
+}
+
+// ---------- Avisos al abrir la app (administrador) ----------
+
+export async function avisosAdmin(env) {
+  if (!env.DAN_KV) return [];
+  const hoy = hoyMadrid();
+  const desde = new Date(Date.now() - 60 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ });
+  const lista = await leerRango(env, "pres", desde, hoy);
+  const limite = aC(env.AVISO_IMPORTE || 5000);
+  const avisos = [];
+  for (const p of lista) {
+    if (p.fecha === hoy && p.base_c >= limite) avisos.push({ tipo: "grande", texto: `Presupuesto grande hoy: ${p.numero} · ${p.cliente} · ${eur(p.base_c)} € (${p.tecnico})` });
+  }
+  const viejos = lista.filter((p) => p.estado === "pendiente" && diasEntre(p.fecha, hoy) > 7);
+  if (viejos.length) avisos.push({ tipo: "pendientes", texto: `${viejos.length} presupuesto${viejos.length > 1 ? "s" : ""} sin respuesta hace más de 7 días (${eur(viejos.reduce((n, p) => n + p.base_c, 0))} €)` });
+  const st = await env.DAN_KV.get(`stats:${hoy}`, "json").catch(() => null);
+  if (st?.errores >= 3) avisos.push({ tipo: "errores", texto: `Hoy ha habido ${st.errores} errores en la app` });
+  return avisos;
+}
+
+// ---------- Mapa del equipo ----------
+
+export async function equipo(env) {
+  const nombres = String(env.TECNICOS || "").split(/[,;\n]+/).map((p) => p.trim().split(/[:=\s]+/)[0]).filter(Boolean);
+  const out = await Promise.all(nombres.map(async (n) => {
+    const last = await env.DAN_KV.get(`ubic:last:${norm(n)}`, "json").catch(() => null);
+    return { nombre: n, ...(last ? { lat: last.lat, lng: last.lng, hace_min: Math.round((Date.now() - last.ts) / 60000), precision_m: last.precision_m, bateria: last.bateria } : {}) };
+  }));
+  return { ok: true, tecnicos: out };
+}
+
+// ---------- Resumen semanal (cada lunes, Cron de Cloudflare) ----------
+
+export async function resumenSemanal(env) {
+  const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!env.RESEND_API_KEY || !to.length || !env.DAN_KV) return { ok: false };
+  const hoy = hoyMadrid();
+  const hace7 = new Date(Date.now() - 7 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ });
+  const [st, emb, horas] = await Promise.all([resumen(env, 7), embudo(env, hace7, hoy), horasTecnicos(env, hace7, hoy)]);
+  const pendTodos = await embudo(env, new Date(Date.now() - 90 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ }), hoy);
+  const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const td = 'style="padding:4px 10px"';
+  const html = `<div style="font-family:Arial;font-size:14px">
+<h2>D.A.N. · Resumen semanal</h2><p>Del ${esc(hace7)} al ${esc(hoy)}.</p>
+<h3>Actividad</h3><p>${st.consultas} consultas · ${st.usuarios_activos} usuarios activos · ${st.dictados} dictados · coste IA aprox. ${st.coste_api_usd} USD</p>
+<h3>Presupuestos de la semana</h3><p>${emb.total} presupuestos por ${esc(emb.importe_total)} · aceptados ${emb.aceptados.n} · rechazados ${emb.rechazados.n} · pendientes ${emb.pendientes.n}</p>
+<h3>Pendientes de respuesta hace más de 7 días</h3>
+${pendTodos.pendientes_mas_de_7_dias.length ? `<table border="1" cellspacing="0" style="border-collapse:collapse">${pendTodos.pendientes_mas_de_7_dias.map((p) => `<tr><td ${td}>${esc(p.numero)}</td><td ${td}>${esc(p.cliente)}</td><td ${td} align="right">${esc(p.importe)}</td><td ${td}>${p.dias_desde} días</td></tr>`).join("")}</table>` : "<p>Ninguno.</p>"}
+<h3>Horas por técnico (según partes)</h3>
+${horas.por_tecnico.length ? `<table border="1" cellspacing="0" style="border-collapse:collapse">${horas.por_tecnico.map((t) => `<tr><td ${td}>${esc(t.tecnico)}</td><td ${td} align="right">${t.horas} h</td><td ${td}>${t.partes} partes</td></tr>`).join("")}</table>` : "<p>Sin partes esta semana.</p>"}
+<h3>Uso por persona</h3><p>${st.usuarios.map((u) => `${esc(u.nombre)}: ${u.consultas}`).join(" · ") || "-"}</p></div>`;
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Resumen semanal · ${hoy}`, html }),
+  });
+  return { ok: r.ok };
+}

@@ -345,6 +345,7 @@ async function cargarStats(dias) {
   statsDias = dias;
   document.querySelectorAll(".stats-tab").forEach((b) => b.classList.toggle("active", +b.dataset.dias === dias));
   $("statsMsg").textContent = "";
+  $("statsMail").classList.remove("hidden");
   const body = $("statsBody");
   body.innerHTML = "Cargando…";
   try {
@@ -374,7 +375,88 @@ async function cargarStats(dias) {
 }
 $("btnStats").onclick = abrirStats;
 $("statsClose").onclick = () => $("statsPanel").classList.add("hidden");
-document.querySelectorAll(".stats-tab").forEach((b) => (b.onclick = () => cargarStats(+b.dataset.dias)));
+document.querySelectorAll(".stats-tab").forEach((b) => (b.onclick = () => {
+  if (b.dataset.vista === "presupuestos") return cargarPresupuestos(b);
+  if (b.dataset.vista === "equipo") return cargarEquipo(b);
+  cargarStats(+b.dataset.dias);
+}));
+
+function activarTab(btn) {
+  document.querySelectorAll(".stats-tab").forEach((x) => x.classList.toggle("active", x === btn));
+  $("statsMail").classList.add("hidden");
+  $("statsMsg").textContent = "";
+  $("statsBody").innerHTML = "Cargando…";
+}
+
+// Embudo de presupuestos: estado de cada presupuesto hecho con DAN
+async function cargarPresupuestos(btn) {
+  activarTab(btn);
+  const e = escapeHtml;
+  try {
+    const r = await api("/api/ceo/presupuestos", { dias: 90 });
+    const tarjeta = (n, t, extra = "") => `<div class="stat ${extra}"><div class="stat-n">${e(String(n))}</div><div class="stat-t">${e(t)}</div></div>`;
+    $("statsBody").innerHTML =
+      `<div class="stats-grid">${tarjeta(r.total, "presupuestos (90 días)")}${tarjeta(r.aceptados.n, "aceptados · " + r.aceptados.importe)}${tarjeta(r.pendientes.n, "pendientes · " + r.pendientes.importe)}${tarjeta(r.tasa_aceptacion, "tasa de aceptación")}</div>` +
+      (r.pendientes_mas_de_7_dias.length ? `<h4>⚠️ Sin respuesta hace más de 7 días</h4>` + r.pendientes_mas_de_7_dias.map((p) => `<div class="stat-line">${e(p.numero)} · ${e(p.cliente)} · <b>${e(p.importe)}</b> · ${p.dias_desde} días</div>`).join("") : "") +
+      `<h4>Todos</h4>` + (r.lista.length ? r.lista.map((p) => `<div class="pres-row" data-n="${e(p.numero)}">
+        <div><b>${e(p.numero)}</b> · ${e(p.cliente || "-")}<br><span class="small">${e(p.fecha)} · ${e(p.tecnico)} · ${e(p.importe)}${p.subcontrata ? " · margen " + e(p.margen) : ""}</span></div>
+        <div class="pres-est">${["pendiente", "aceptado", "rechazado"].map((s) => `<button class="est ${s} ${p.estado === s ? "on" : ""}" data-e="${s}" title="${s}">${s === "aceptado" ? "✓" : s === "rechazado" ? "✕" : "…"}</button>`).join("")}</div></div>`).join("")
+        : `<div class="stat-line">Aún no hay presupuestos hechos con DAN.</div>`) +
+      `<div class="stat-line small">Marca cada presupuesto como aceptado (✓), rechazado (✕) o pendiente (…). También puedes decírselo a DAN de palabra.</div>`;
+    $("statsBody").querySelectorAll(".est").forEach((b) => (b.onclick = async () => {
+      const row = b.closest(".pres-row");
+      const out = await api("/api/ceo/estado", { numero: row.dataset.n, estado: b.dataset.e }).catch((err) => ({ error: err.message }));
+      if (out.error) { $("statsMsg").textContent = "⚠️ " + out.error; return; }
+      row.querySelectorAll(".est").forEach((x) => x.classList.toggle("on", x === b));
+    }));
+  } catch (err) { $("statsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
+}
+
+// Mapa del equipo con la última ubicación de cada técnico (app Android)
+async function cargarEquipo(btn) {
+  activarTab(btn);
+  const e = escapeHtml;
+  try {
+    const r = await api("/api/ceo/equipo", {});
+    const con = r.tecnicos.filter((t) => t.lat != null);
+    const hace = (m) => (m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`);
+    $("statsBody").innerHTML = (con.length ? `<div id="mapaEquipo" class="mapa-equipo"></div>` : "") +
+      r.tecnicos.map((t) => `<div class="stat-line">${t.lat != null
+        ? `📍 <b>${e(t.nombre)}</b> · ${hace(t.hace_min)}${t.bateria != null ? ` · 🔋${t.bateria}%` : ""} · <a href="https://www.google.com/maps?q=${t.lat},${t.lng}" target="_blank" rel="noopener">Ver en Maps</a>`
+        : `⚪ <b>${e(t.nombre)}</b> · sin ubicación (sin la app Android o fuera de horario)`}</div>`).join("") +
+      `<div class="stat-line small">Última posición que ha enviado cada móvil. Para pedir una posición nueva, pregúntale a DAN "¿dónde está Vasyl?".</div>`;
+    if (con.length) pintarMapa(con);
+  } catch (err) { $("statsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
+}
+
+// Mapa con OpenStreetMap (Leaflet se carga solo cuando hace falta)
+function cargarLeaflet() {
+  if (window.L) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    document.head.appendChild(css);
+    const js = document.createElement("script");
+    js.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    js.onload = res; js.onerror = rej;
+    document.head.appendChild(js);
+  });
+}
+async function pintarMapa(lista) {
+  try {
+    await cargarLeaflet();
+    const el = $("mapaEquipo");
+    if (!el) return;
+    const map = L.map(el, { attributionControl: true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
+    const pts = lista.map((t) => {
+      L.circleMarker([t.lat, t.lng], { radius: 9, color: "#ff9a3c", fillColor: "#5cc8ff", fillOpacity: 0.9, weight: 2 })
+        .addTo(map).bindTooltip(t.nombre, { permanent: true, direction: "top", offset: [0, -8] });
+      return [t.lat, t.lng];
+    });
+    if (pts.length === 1) map.setView(pts[0], 14); else map.fitBounds(pts, { padding: [30, 30] });
+  } catch { const el = $("mapaEquipo"); if (el) el.remove(); }
+}
 $("statsMail").onclick = async () => {
   $("statsMsg").textContent = "Enviando…";
   try {
@@ -599,6 +681,7 @@ async function mostrarAgendaHoy() {
     const empty = log.querySelector(".empty");
     if (!empty) return;
     mostrarRecordatorios(d.recordatorios || [], empty);
+    mostrarAvisos(d.avisos || [], empty);
     if (!d.ok) return;
     const box = document.createElement("div");
     box.className = "agenda-hoy";
@@ -610,6 +693,17 @@ async function mostrarAgendaHoy() {
     box.querySelector("button").onclick = () => send(n ? "¿Qué tengo hoy? Dame direcciones y qué hay que hacer." : "¿Qué hay hoy en la agenda de todos?");
     empty.after(box);
   } catch { /* sin agenda: no se muestra nada */ }
+}
+
+// Avisos para el administrador (presupuestos grandes, pendientes sin respuesta, errores)
+function mostrarAvisos(lista, empty) {
+  if (!lista.length) return;
+  const box = document.createElement("div");
+  box.className = "agenda-hoy avisos";
+  box.innerHTML = `<div class="agenda-tit">⚠️ Avisos</div>` + lista.map((a) => `<div class="agenda-item">${escapeHtml(a.texto)}</div>`).join("") +
+    `<button class="btn agenda-btn">Ver presupuestos</button>`;
+  box.querySelector("button").onclick = () => { releaseMic(); $("statsPanel").classList.remove("hidden"); cargarPresupuestos(document.querySelector('.stats-tab[data-vista="presupuestos"]')); };
+  empty.after(box);
 }
 
 // Recordatorios privados del técnico para hoy (o atrasados), con botón ✓ para darlos por hechos
