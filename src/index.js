@@ -7,6 +7,7 @@ import { SYSTEM_PROMPT } from "./prompt.js";
 import { TOOL_PRESUPUESTO, crearPresupuesto } from "./presupuesto.js";
 import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
 import { TOOL_SUBCONTRATA, convertirSubcontrata } from "./subcontrata.js";
+import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 
 const MAX_HISTORY = 20;
 const MAX_TEXT = 8000;
@@ -23,6 +24,7 @@ export default {
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
       if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY });
+      if (url.pathname === "/api/agenda") return json(await agendaHoy(env, user));
       if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
       if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
       if (url.pathname === "/api/stt" && request.method === "POST") return await stt(request, env);
@@ -145,7 +147,7 @@ async function chat(request, env, user) {
 
   const simple = !img && history.length === 1 && typeof last.content === "string" && SIMPLE.test(last.content);
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-  const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha de hoy: ${new Date().toISOString().slice(0, 10)}.`;
+  const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha y hora de hoy: ${new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} (Madrid).`;
 
   let params;
   if (simple) {
@@ -167,6 +169,7 @@ async function chat(request, env, user) {
         TOOL_PRESUPUESTO,
         TOOL_PARTE,
         TOOL_SUBCONTRATA,
+        TOOL_AGENDA,
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -208,6 +211,13 @@ async function chat(request, env, user) {
           parte = out.parte;
           results.push({ type: "tool_result", tool_use_id: block.id, content: "Parte preparado. La app ya está mostrando al técnico la pantalla para hacer las fotos (mínimo 2) y recoger la firma del cliente. Díselo en una frase corta." });
         }
+        continue;
+      }
+      if (block.name === TOOL_AGENDA.name) {
+        const out = await consultarAgenda(env, block.input, user);
+        results.push(out.error
+          ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+          : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name !== TOOL_PRESUPUESTO.name && block.name !== TOOL_SUBCONTRATA.name) {

@@ -546,11 +546,31 @@ function budgetCard(pr) {
   return c;
 }
 
+// Al abrir la app: los trabajos de hoy del técnico (si la agenda está conectada)
+async function mostrarAgendaHoy() {
+  if (!store.token) return;
+  try {
+    const d = await api("/api/agenda", {});
+    const empty = log.querySelector(".empty");
+    if (!d.ok || !empty) return;
+    const box = document.createElement("div");
+    box.className = "agenda-hoy";
+    const n = d.citas.length;
+    box.innerHTML = `<div class="agenda-tit">📅 ${n ? `Hoy tienes ${n} trabajo${n > 1 ? "s" : ""}` : "Hoy no tienes trabajos asignados"}</div>` +
+      d.citas.map((c) => `<div class="agenda-item">${c.cuando ? `<b>${escapeHtml(c.cuando)}</b> ` : ""}${escapeHtml(c.titulo)}</div>`).join("") +
+      (d.sin_asignar ? `<div class="agenda-nota">${d.sin_asignar} cita${d.sin_asignar > 1 ? "s" : ""} sin técnico asignado</div>` : "") +
+      `<button class="btn agenda-btn">Ver detalles</button>`;
+    box.querySelector("button").onclick = () => send(n ? "¿Qué tengo hoy? Dame direcciones y qué hay que hacer." : "¿Qué hay hoy en la agenda de todos?");
+    empty.after(box);
+  } catch { /* sin agenda: no se muestra nada */ }
+}
+
 function renderHistory() {
   log.innerHTML = "";
   document.body.classList.toggle("reading", history.length > 0 && history.at(-1).role === "assistant");
   if (!history.length) {
     log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Foto / PDF</b> o <b>Escribir</b>.</div>`;
+    mostrarAgendaHoy();
     return;
   }
   for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null, presupuestos: m.presupuestos });
