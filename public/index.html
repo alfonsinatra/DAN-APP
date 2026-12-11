@@ -29,6 +29,7 @@
   <header class="top">
     <div class="who"><span class="dot"></span><span id="userName">—</span></div>
     <div class="top-actions">
+      <button id="btnStats" class="icon-btn hidden" title="Estadísticas" aria-label="Estadísticas">📊</button>
       <button id="btnVoice" class="icon-btn" title="Voz activada" aria-label="Voz">🔊</button>
       <button id="btnNew" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">✚</button>
       <button id="btnLogout" class="icon-btn" title="Salir" aria-label="Salir">⏻</button>
@@ -72,6 +73,20 @@
   </footer>
 
   <!-- Cierre del parte: fotos + firma -->
+  <section id="statsPanel" class="stats-panel hidden" aria-label="Estadísticas">
+    <div class="stats-head">
+      <b>📊 Estadísticas de DAN</b>
+      <button id="statsClose" class="icon-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <div class="stats-tabs">
+      <button class="btn stats-tab active" data-dias="1">Hoy</button>
+      <button class="btn stats-tab" data-dias="7">7 días</button>
+      <button class="btn stats-tab" data-dias="30">30 días</button>
+    </div>
+    <div id="statsBody" class="stats-body">Cargando…</div>
+    <button id="statsMail" class="btn stats-mail">📧 Enviarme este resumen por correo</button>
+    <div id="statsMsg" class="stats-msg"></div>
+  </section>
   <div id="dropHint" class="drop-hint hidden">Suelta aquí la foto o el PDF para DAN</div>
   <div id="partePanel" class="overlay sheet hidden">
     <div class="sheet-box">

@@ -338,6 +338,51 @@ function drawLinks(now) {
   lctx.globalAlpha = 1;
 }
 
+// ---------------- Estadísticas (solo administrador) ----------------
+let statsDias = 1;
+function abrirStats() { releaseMic(); $("statsPanel").classList.remove("hidden"); cargarStats(statsDias); }
+async function cargarStats(dias) {
+  statsDias = dias;
+  document.querySelectorAll(".stats-tab").forEach((b) => b.classList.toggle("active", +b.dataset.dias === dias));
+  $("statsMsg").textContent = "";
+  const body = $("statsBody");
+  body.innerHTML = "Cargando…";
+  try {
+    const r = await api("/api/stats", { dias });
+    const e = escapeHtml;
+    const tarjeta = (n, t) => `<div class="stat"><div class="stat-n">${e(String(n))}</div><div class="stat-t">${e(t)}</div></div>`;
+    const maxU = Math.max(1, ...r.usuarios.map((u) => u.consultas + u.dictados));
+    const maxH = Math.max(1, ...r.horas);
+    const maxD = Math.max(1, ...r.por_dia.map((d) => d.consultas));
+    body.innerHTML =
+      `<div class="stats-grid">${tarjeta(r.consultas, "consultas")}${tarjeta(r.usuarios_activos, "usuarios activos")}${tarjeta(r.dictados, "dictados por voz")}${tarjeta(r.fotos + r.pdfs, "fotos y PDF")}` +
+      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}</div>` +
+      `<h4>Presupuestos</h4><div class="stat-line">DOTICS: <b>${r.presupuestos.DOTICS.n}</b> · ${e(r.presupuestos.DOTICS.importe)}</div>` +
+      `<div class="stat-line">NANS: <b>${r.presupuestos.NANS.n}</b> · ${e(r.presupuestos.NANS.importe)}</div>` +
+      (r.subcontratas.n ? `<div class="stat-line">Subcontratas: coste ${e(r.subcontratas.coste)} → venta ${e(r.subcontratas.venta)} (<b>+${e(r.subcontratas.margen)}</b>)</div>` : "") +
+      `<div class="stat-line">Partes: DOTICS <b>${r.partes.DOTICS}</b> · NANS <b>${r.partes.NANS}</b></div>` +
+      `<h4>Uso por persona</h4>` + (r.usuarios.length ? r.usuarios.map((u) =>
+        `<div class="bar-row"><span class="bar-name">${e(u.nombre)}</span><span class="bar"><i style="width:${((u.consultas + u.dictados) / maxU) * 100}%"></i></span><span class="bar-val">${u.consultas}</span></div>`).join("") : `<div class="stat-line">Sin uso todavía.</div>`) +
+      (dias > 1 ? `<h4>Consultas por día</h4><div class="mini-chart">${r.por_dia.map((d) => `<i title="${e(d.fecha)}: ${d.consultas}" style="height:${(d.consultas / maxD) * 100}%"></i>`).join("")}</div>` : "") +
+      `<h4>Horas de uso</h4><div class="mini-chart horas">${r.horas.map((h, i) => `<i title="${i}:00 · ${h}" style="height:${(h / maxH) * 100}%"></i>`).join("")}</div><div class="chart-axis"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div>` +
+      `<h4>Otros</h4><div class="stat-line">Hora de más uso: <b>${e(r.hora_pico)}</b> · Búsquedas web: <b>${r.busquedas_web}</b> · Errores: <b>${r.errores}</b></div>` +
+      `<div class="stat-line">Herramientas: ${Object.entries(r.herramientas).map(([k, v]) => `${e(k.replace(/_/g, " "))} ${v}`).join(" · ") || "-"}</div>` +
+      `<div class="stat-line small">Del ${e(r.desde)} al ${e(r.hasta)}. Coste del API estimado en dólares.</div>`;
+  } catch (err) {
+    body.innerHTML = `<div class="stat-line">⚠️ ${escapeHtml(err.message)}</div>`;
+  }
+}
+$("btnStats").onclick = abrirStats;
+$("statsClose").onclick = () => $("statsPanel").classList.add("hidden");
+document.querySelectorAll(".stats-tab").forEach((b) => (b.onclick = () => cargarStats(+b.dataset.dias)));
+$("statsMail").onclick = async () => {
+  $("statsMsg").textContent = "Enviando…";
+  try {
+    const r = await api("/api/stats-email", { dias: statsDias });
+    $("statsMsg").textContent = r.ok ? `Enviado a ${r.destino}` : `No enviado: ${r.motivo}`;
+  } catch (err) { $("statsMsg").textContent = "⚠️ " + err.message; }
+};
+
 // ---------------- Audio (voz de DAN) ----------------
 const player = new Audio();
 player.preload = "auto";
@@ -1139,6 +1184,7 @@ $("btnLogout").onclick = () => logout();
 function logout() {
   store.token = null;
   stopSpeaking();
+  $("btnStats").classList.add("hidden");
   $("login").classList.remove("hidden");
 }
 $("loginForm").onsubmit = async (e) => {
@@ -1166,6 +1212,7 @@ async function start() {
     if (r.status === 401) return logout();
     const s = await r.json();
     azureVoice = !!s.voz;
+    $("btnStats").classList.toggle("hidden", !s.admin);
   } catch {}
 }
 

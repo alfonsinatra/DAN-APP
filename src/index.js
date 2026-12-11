@@ -9,6 +9,8 @@ import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
 import { TOOL_SUBCONTRATA, convertirSubcontrata } from "./subcontrata.js";
 import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
+import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
+import { esAdmin } from "./recordatorios.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -18,7 +20,7 @@ const MAX_PDF_TOTAL_B64 = 9_000_000; // PDFs adjuntos en toda la conversación
 const TOKEN_DAYS = 30;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // Verificación de la app Android (pantalla completa sin barra del navegador)
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
@@ -27,7 +29,14 @@ export default {
       if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
-      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY });
+      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user) });
+      if (url.pathname === "/api/stats" || url.pathname === "/api/stats-email") {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        if (!env.DAN_KV) return json({ error: "Estadísticas no disponibles (falta KV)" }, 501);
+        const b = await request.json().catch(() => ({}));
+        const dias = Math.min(90, Math.max(1, parseInt(b.dias, 10) || 1));
+        return json(url.pathname === "/api/stats" ? await resumen(env, dias) : await enviarResumen(env, dias, user));
+      }
       if (url.pathname === "/api/agenda") {
         const [ag, recordatorios] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => [])]);
         return json({ ...ag, recordatorios });
@@ -36,20 +45,28 @@ export default {
         const b = await request.json().catch(() => ({}));
         return json({ ok: await marcarHecho(env, user, String(b.id || "")) });
       }
-      if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
-      if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
-      if (url.pathname === "/api/stt" && request.method === "POST") return await stt(request, env);
+      if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user, ctx);
+      if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env, user, ctx);
+      if (url.pathname === "/api/stt" && request.method === "POST") {
+        registrar(env, ctx, user, { dictados: 1, usuarios: { [user]: { dictados: 1 } } });
+        return await stt(request, env);
+      }
       if (url.pathname === "/api/ubicacion" && request.method === "POST") {
         const out = await recibirUbicacion(request, env, user);
         return json(out.body, out.status);
       }
       if (url.pathname === "/api/parte" && request.method === "POST") {
         const out = await finalizarParte(env, await request.json().catch(() => null), user);
+        if (out.status === 200) {
+          const emp = /-NAN-/.test(out.numero || "") ? "NANS" : "DOTICS";
+          registrar(env, ctx, user, { partes: { [emp]: 1 }, usuarios: { [user]: { partes: 1 } } });
+        }
         return json(out.status === 200 ? out : { error: out.error }, out.status);
       }
       return json({ error: "Ruta no encontrada" }, 404);
     } catch (err) {
       console.error("Error", err?.status, err?.message, JSON.stringify(err?.error || "").slice(0, 500), err?.stack);
+      registrar(env, ctx, null, { errores: 1 });
       return json({ error: friendlyError(err) }, 500);
     }
   },
@@ -122,7 +139,7 @@ async function checkToken(request, env) {
 // confirmaciones (ej. de un presupuesto), así que siempre van al modelo principal con herramientas.
 const SIMPLE = /^\s*(hola|buenas|buenos d[ií]as|buenas tardes|buenas noches|qu[eé] tal)\b[\s!.,¡¿?]*$/i;
 
-async function chat(request, env, user) {
+async function chat(request, env, user, ctx) {
   if (!env.ANTHROPIC_API_KEY) return json({ error: "Falta la clave ANTHROPIC_API_KEY en Cloudflare." }, 500);
   const body = await request.json().catch(() => null);
   if (!body || !Array.isArray(body.messages) || !body.messages.length) return json({ error: "Mensaje vacío" }, 400);
@@ -187,6 +204,7 @@ async function chat(request, env, user) {
         TOOL_AGENDA,
         TOOL_RECORDATORIOS,
         TOOL_LOCALIZAR,
+        ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS] : []),
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -201,8 +219,12 @@ async function chat(request, env, user) {
   let parte = null;
   let container;
   let resp;
+  // Contadores de uso de esta consulta (para las estadísticas del administrador)
+  const uso = { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0, usuarios: { [user]: { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0 } }, herramientas: {} };
   for (let i = 0; i < 8; i++) {
     resp = await crearConReintento(client, container ? { ...params, container } : params);
+    registrarUso(uso, usoModelo(resp));
+    for (const b of resp.content) if (b.type === "tool_use") uso.herramientas[b.name] = (uso.herramientas[b.name] || 0) + 1;
     for (const block of resp.content) {
       if (block.type === "text") {
         texts.push(block.text);
@@ -230,8 +252,10 @@ async function chat(request, env, user) {
         }
         continue;
       }
-      if (block.name === TOOL_AGENDA.name || block.name === TOOL_RECORDATORIOS.name) {
-        const out = block.name === TOOL_AGENDA.name ? await consultarAgenda(env, block.input, user) : await gestionarRecordatorios(env, block.input, user);
+      if (block.name === TOOL_AGENDA.name || block.name === TOOL_RECORDATORIOS.name || block.name === TOOL_ESTADISTICAS.name) {
+        const out = block.name === TOOL_AGENDA.name ? await consultarAgenda(env, block.input, user)
+          : block.name === TOOL_ESTADISTICAS.name ? await estadisticasTool(env, block.input, user)
+          : await gestionarRecordatorios(env, block.input, user);
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
@@ -259,6 +283,10 @@ async function chat(request, env, user) {
           results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
         } else {
           presupuestos.push({ ...out.resultado, pdf: out.pdfB64 });
+          const empresa = out.resultado.empresa;
+          const aC = (s) => Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0;
+          if (block.name === TOOL_SUBCONTRATA.name) registrarUso(uso, { subcontratas: { n: 1, coste_c: aC(out.resultado.coste_subcontrata), venta_c: aC(out.resultado.venta_base) } });
+          registrarUso(uso, { presupuestos: { [empresa]: { n: 1, base_c: aC(out.resultado.venta_base || out.resultado.base) } }, usuarios: { [user]: { presupuestos: 1 } } });
           results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         }
       } catch (e) {
@@ -275,8 +303,16 @@ async function chat(request, env, user) {
   if (!text) text = "No he podido generar una respuesta. Prueba de nuevo.";
   if (resp.stop_reason === "max_tokens") text += "\n\n(Respuesta cortada por longitud. Pídeme que continúe.)";
 
+  registrar(env, ctx, user, uso);
   const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
   return json({ text, sources, presupuestos, parte, model: resp.model || params.model });
+}
+
+function registrarUso(a, b) {
+  for (const [k, v] of Object.entries(b)) {
+    if (typeof v === "number") a[k] = (a[k] || 0) + v;
+    else if (v && typeof v === "object") registrarUso((a[k] = a[k] || {}), v);
+  }
 }
 
 // Un reintento si la API falla por saturación o error interno suyo
@@ -328,11 +364,12 @@ async function stt(request, env) {
 
 // ---------- Voz (Azure Speech) ----------
 
-async function tts(request, env) {
+async function tts(request, env, user, ctx) {
   if (!env.AZURE_SPEECH_KEY) return json({ error: "Voz de Azure no configurada" }, 501);
   const { text } = await request.json().catch(() => ({}));
   const clean = String(text || "").slice(0, 2500).trim();
   if (!clean) return json({ error: "Texto vacío" }, 400);
+  registrar(env, ctx, null, { voz_caracteres: clean.length });
   const esc = clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const voice = env.DAN_VOICE || "es-MX-JorgeNeural";
   const ssml = `<speak version="1.0" xml:lang="es-ES" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${voice}"><prosody pitch="${env.DAN_PITCH || "-8Hz"}">${esc}</prosody></voice></speak>`;
