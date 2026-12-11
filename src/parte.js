@@ -14,7 +14,7 @@ export const TOOL_PARTE = {
     type: "object",
     additionalProperties: false,
     required: ["empresa", "tipo_servicio", "estado", "cliente", "contacto", "telefono", "email", "direccion_servicio", "localidad",
-      "equipo", "averia", "trabajo_realizado", "tecnicos", "horas_por_tecnico", "materiales", "observaciones"],
+      "equipo", "averia", "trabajo_realizado", "tecnicos", "horas_por_tecnico", "materiales", "observaciones", "presupuesto", "coste_material"],
     properties: {
       empresa: { type: "string", enum: ["DOTICS", "NANS"] },
       tipo_servicio: { type: "string", enum: ["Mantenimiento", "Reparación", "Instalación", "Revisión", "Urgencia", "Otro"] },
@@ -39,6 +39,8 @@ export const TOOL_PARTE = {
         },
       },
       observaciones: { type: "string", description: "Observaciones y recomendaciones. Vacío si no hay." },
+      presupuesto: { type: "string", description: "Número del presupuesto de DAN al que pertenece este trabajo (ej. DAN-DOT-0005), si el técnico lo dice. Vacío si no." },
+      coste_material: { type: ["number", "null"], description: "Coste total del material usado en euros sin IVA, solo si el técnico lo sabe. null si no. Es interno: no sale en el parte." },
     },
   },
 };
@@ -273,6 +275,7 @@ ${drive.ok ? `<p>Guardado en Drive: <a href="${esc(drive.url)}">${esc(drive.url)
     else { console.error("Resend parte", r.status, await r.text().catch(() => "")); correo = `NO enviado: el servicio de correo respondió ${r.status}`; }
   }
   const registro = { numero, empresa: p.empresa, cliente: p.cliente, localidad: p.localidad, equipo: p.equipo, estado: p.estado, tipo: p.tipo_servicio,
-    tecnicos: p.tecnicos, horas_por_tecnico: p.horas_por_tecnico, horas_totales: p.horas_totales, enviado_por: tecnico };
+    tecnicos: p.tecnicos, horas_por_tecnico: p.horas_por_tecnico, horas_totales: p.horas_totales, enviado_por: tecnico,
+    presupuesto: String(p.presupuesto || "").trim().toUpperCase(), coste_material: Number.isFinite(Number(p.coste_material)) && p.coste_material !== null && p.coste_material !== "" ? Number(p.coste_material) : null };
   return { status: 200, numero, correo, drive: drive.ok ? drive.url : null, pdf: pdfB64, registro };
 }

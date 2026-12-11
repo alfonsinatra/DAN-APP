@@ -399,10 +399,11 @@ async function cargarPresupuestos(btn) {
       `<div class="stats-grid">${tarjeta(r.total, "presupuestos (90 días)")}${tarjeta(r.aceptados.n, "aceptados · " + r.aceptados.importe)}${tarjeta(r.pendientes.n, "pendientes · " + r.pendientes.importe)}${tarjeta(r.tasa_aceptacion, "tasa de aceptación")}</div>` +
       (r.pendientes_mas_de_7_dias.length ? `<h4>⚠️ Sin respuesta hace más de 7 días</h4>` + r.pendientes_mas_de_7_dias.map((p) => `<div class="stat-line">${e(p.numero)} · ${e(p.cliente)} · <b>${e(p.importe)}</b> · ${p.dias_desde} días</div>`).join("") : "") +
       `<h4>Todos</h4>` + (r.lista.length ? r.lista.map((p) => `<div class="pres-row" data-n="${e(p.numero)}">
-        <div><b>${e(p.numero)}</b> · ${e(p.cliente || "-")}<br><span class="small">${e(p.fecha)} · ${e(p.tecnico)} · ${e(p.importe)}${p.subcontrata ? " · margen " + e(p.margen) : ""}</span></div>
+        <div><b>${e(p.numero)}</b> · ${e(p.cliente || "-")}<br><span class="small">${e(p.fecha)} · ${e(p.tecnico)} · ${e(p.importe)}${p.subcontrata && !p.real ? " · margen " + e(p.margen) : ""}</span>
+        ${p.real ? `<br><span class="real ${p.real.margen_c < 0 ? "neg" : ""}">Real: coste ${e(p.real.coste_real)} · margen <b>${e(p.real.margen_real)}</b> (${e(p.real.margen_pct)})${p.real.horas ? ` · ${p.real.horas} h` : ""}${p.real.aviso ? ` · ⚠️ ${e(p.real.aviso)}` : ""}</span>` : ""}</div>
         <div class="pres-est">${["pendiente", "aceptado", "rechazado"].map((s) => `<button class="est ${s} ${p.estado === s ? "on" : ""}" data-e="${s}" title="${s}">${s === "aceptado" ? "✓" : s === "rechazado" ? "✕" : "…"}</button>`).join("")}</div></div>`).join("")
         : `<div class="stat-line">Aún no hay presupuestos hechos con DAN.</div>`) +
-      `<div class="stat-line small">Marca cada presupuesto como aceptado (✓), rechazado (✕) o pendiente (…). También puedes decírselo a DAN de palabra.</div>`;
+      `<div class="stat-line small">Marca cada presupuesto como aceptado (✓), rechazado (✕) o pendiente (…). También puedes decírselo a DAN de palabra. Margen real = venta − (horas de los partes vinculados × ${e(r.coste_hora || "")} + material + subcontrata).</div>`;
     $("statsBody").querySelectorAll(".est").forEach((b) => (b.onclick = async () => {
       const row = b.closest(".pres-row");
       const out = await api("/api/ceo/estado", { numero: row.dataset.n, estado: b.dataset.e }).catch((err) => ({ error: err.message }));

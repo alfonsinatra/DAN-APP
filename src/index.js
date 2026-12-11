@@ -11,7 +11,7 @@ import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
-import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal } from "./ceo.js";
+import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -44,7 +44,11 @@ export default {
         if (url.pathname === "/api/ceo/presupuestos") {
           const hoy = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
           const desde = new Date(Date.now() - (Math.min(365, parseInt(b.dias, 10) || 90) - 1) * 86400000).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
-          return json(await embudo(env, desde, hoy));
+          const [e, m] = await Promise.all([embudo(env, desde, hoy), margenObras(env, desde, hoy)]);
+          const real = new Map(m.obras.filter((o) => o.partes.length || o.subcontrata).map((o) => [o.numero, o]));
+          e.lista = e.lista.map((p) => (real.has(p.numero) ? { ...p, real: real.get(p.numero) } : p));
+          e.coste_hora = m.coste_hora;
+          return json(e);
         }
         if (url.pathname === "/api/ceo/resumen-semanal") return json(await resumenSemanal(env));
         return json({ error: "Ruta no encontrada" }, 404);

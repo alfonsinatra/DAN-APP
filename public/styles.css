@@ -196,3 +196,5 @@ body.reading .state-label { white-space: nowrap; overflow: hidden; text-overflow
 .est.pendiente.on { border-color: #ff9a3c; color: #ffd2a8; box-shadow: 0 0 8px rgba(255, 154, 60, .5); }
 .mapa-equipo { height: 320px; border-radius: 12px; margin-bottom: 10px; border: 1px solid rgba(92, 200, 255, .4); }
 .stats-body a { color: #7fdcff; }
+.real { font-size: 12px; color: #7dffb5; }
+.real.neg { color: #ff8a8a; }

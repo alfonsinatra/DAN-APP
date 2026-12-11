@@ -101,6 +101,59 @@ export async function horasTecnicos(env, desde, hasta) {
   return { desde, hasta, partes: partes.length, por_tecnico: Object.entries(h).map(([tecnico, v]) => ({ tecnico, horas: Math.round(v.horas * 100) / 100, partes: v.partes })).sort((a, b) => b.horas - a.horas) };
 }
 
+// ---------- Margen real por obra ----------
+// Venta = importe del presupuesto. Coste real = horas de los partes vinculados x COSTE_HORA + material de esos partes
+// + (si viene de subcontrata) lo que cobra el subcontratista.
+
+const costeHoraC = (env) => aC(env.COSTE_HORA || 25);
+
+async function partesRecientes(env, meses = 12) {
+  const hoy = hoyMadrid();
+  const desde = new Date(Date.now() - meses * 31 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ });
+  return leerRango(env, "parte", desde, hoy);
+}
+
+export async function margenObras(env, desde, hasta, filtro = "") {
+  const [pres, partes] = await Promise.all([leerRango(env, "pres", desde, hasta), partesRecientes(env)]);
+  const hC = costeHoraC(env);
+  const f = norm(filtro);
+  const obras = pres.filter((p) => !f || norm(`${p.numero} ${p.cliente} ${p.titulo} ${p.empresa}`).includes(f)).map((p) => {
+    const ps = partes.filter((x) => x.presupuesto && x.presupuesto === p.numero);
+    const horas = ps.reduce((n, x) => n + (Number(x.horas_totales) || 0), 0);
+    const manoC = Math.round(horas * hC);
+    const matC = ps.reduce((n, x) => n + (x.coste_material != null ? Math.round(x.coste_material * 100) : 0), 0);
+    const sinMaterial = ps.filter((x) => x.coste_material == null).length;
+    const subC = p.subcontrata ? p.coste_c || 0 : 0;
+    const costeC = manoC + matC + subC;
+    const margenC = p.base_c - costeC;
+    return {
+      numero: p.numero, cliente: p.cliente, estado: p.estado, venta: eur(p.base_c) + " €",
+      partes: ps.map((x) => x.numero), horas, mano_obra: eur(manoC) + " €", material: eur(matC) + " €",
+      ...(p.subcontrata ? { subcontrata: eur(subC) + " €" } : {}),
+      coste_real: eur(costeC) + " €", margen_real: eur(margenC) + " €",
+      margen_pct: p.base_c ? String(Math.round((margenC / p.base_c) * 1000) / 10).replace(".", ",") + " %" : "-",
+      aviso: !ps.length ? "Sin partes vinculados todavía" : sinMaterial ? `${sinMaterial} parte(s) sin coste de material` : "",
+      venta_c: p.base_c, margen_c: margenC,
+    };
+  });
+  return { desde, hasta, coste_hora: eur(hC) + " €/h", obras };
+}
+
+export async function vincularParte(env, numeroParte, presupuesto, costeMaterial) {
+  const n = String(numeroParte || "").trim().toUpperCase();
+  const hoy = hoyMadrid();
+  for (const m of mesesEntre(new Date(Date.now() - 12 * 31 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ }), hoy).reverse()) {
+    const lista = await leerMes(env, "parte", m);
+    const x = lista.find((p) => p.numero === n);
+    if (!x) continue;
+    if (presupuesto) x.presupuesto = String(presupuesto).trim().toUpperCase();
+    if (costeMaterial !== null && costeMaterial !== undefined && costeMaterial !== "" && Number.isFinite(Number(costeMaterial))) x.coste_material = Number(costeMaterial);
+    await env.DAN_KV.put(`reg:parte:${m}`, JSON.stringify(lista), { expirationTtl: TTL });
+    return { resultado: { parte: x.numero, presupuesto: x.presupuesto || "", coste_material: x.coste_material } };
+  }
+  return { error: `No encuentro el parte ${n}.` };
+}
+
 // ---------- Herramienta para DAN (solo administrador) ----------
 
 export const TOOL_EMPRESA = {
@@ -108,18 +161,21 @@ export const TOOL_EMPRESA = {
   description:
     "SOLO para el administrador. Consulta los presupuestos y partes de trabajo que se han hecho con DAN, y cambia el estado de un presupuesto. " +
     "Úsala para preguntas como '¿cuánto hemos presupuestado a Serveo este año?', '¿qué presupuestos siguen pendientes?', '¿cuántas horas ha hecho Vasyl este mes?', " +
-    "o 'el presupuesto DAN-DOT-0005 lo han aceptado'. Los importes son sin IVA.",
+    "'el presupuesto DAN-DOT-0005 lo han aceptado', '¿qué margen real hemos sacado en la obra de Serveo?' (margen_obras) " +
+    "o 'el parte DAN-PT-DOT-0003 es del presupuesto DAN-DOT-0005 y llevó 120 € de material' (vincular_parte, con numero = presupuesto). Los importes son sin IVA.",
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["accion", "desde", "hasta", "texto", "numero", "estado"],
+    required: ["accion", "desde", "hasta", "texto", "numero", "estado", "parte", "coste_material"],
     properties: {
-      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado"] },
+      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte"] },
       desde: { type: "string", description: "AAAA-MM-DD. Por defecto el 1 de enero del año actual." },
       hasta: { type: "string", description: "AAAA-MM-DD. Por defecto hoy." },
       texto: { type: "string", description: "Filtro opcional: cliente, técnico, empresa (DOTICS/NANS), estado o palabra del título. Vacío = todo." },
       numero: { type: "string", description: "cambiar_estado: número del presupuesto (ej. DAN-DOT-0005). Vacío si no." },
       estado: { type: "string", description: "cambiar_estado: pendiente, aceptado o rechazado. Vacío si no." },
+      parte: { type: "string", description: "vincular_parte: número del parte (ej. DAN-PT-DOT-0003). Vacío si no." },
+      coste_material: { type: ["number", "null"], description: "vincular_parte: coste del material de ese parte en euros sin IVA. null si no se cambia." },
     },
   },
 };
@@ -133,6 +189,11 @@ export async function datosEmpresa(env, input, user) {
   const f = norm(input?.texto);
   const casa = (o) => !f || norm(Object.values(o).join(" ")).includes(f);
   if (input?.accion === "cambiar_estado") return cambiarEstado(env, input.numero, norm(input.estado));
+  if (input?.accion === "vincular_parte") return vincularParte(env, input.parte, input.numero, input.coste_material);
+  if (input?.accion === "margen_obras") {
+    const r = await margenObras(env, desde, hasta, input?.texto);
+    return { resultado: { ...r, obras: r.obras.map(({ venta_c, margen_c, ...o }) => o), nota: "Coste real = horas de los partes vinculados x coste por hora + material + subcontrata." } };
+  }
   if (input?.accion === "horas_tecnicos") {
     const r = await horasTecnicos(env, desde, hasta);
     if (f) r.por_tecnico = r.por_tecnico.filter((t) => norm(t.tecnico).includes(f));
