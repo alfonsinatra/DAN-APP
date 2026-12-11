@@ -114,7 +114,12 @@ public class SetupActivity extends Activity {
     }
 
     private void abrirDan() {
-        startActivity(new Intent(this, LauncherActivity.class));
+        // Con la dirección en el intent: si no, la librería cree que DAN ya está abierto (el proceso sigue vivo
+        // por el servicio de ubicación) y se cierra sin mostrar nada.
+        Intent i = new Intent(this, LauncherActivity.class)
+                .setData(Uri.parse(BuildConfig.DAN_URL + "/"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(i);
         finish();
     }
 
