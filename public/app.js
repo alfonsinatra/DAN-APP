@@ -552,7 +552,9 @@ async function mostrarAgendaHoy() {
   try {
     const d = await api("/api/agenda", {});
     const empty = log.querySelector(".empty");
-    if (!d.ok || !empty) return;
+    if (!empty) return;
+    mostrarRecordatorios(d.recordatorios || [], empty);
+    if (!d.ok) return;
     const box = document.createElement("div");
     box.className = "agenda-hoy";
     const n = d.citas.length;
@@ -563,6 +565,22 @@ async function mostrarAgendaHoy() {
     box.querySelector("button").onclick = () => send(n ? "¿Qué tengo hoy? Dame direcciones y qué hay que hacer." : "¿Qué hay hoy en la agenda de todos?");
     empty.after(box);
   } catch { /* sin agenda: no se muestra nada */ }
+}
+
+// Recordatorios privados del técnico para hoy (o atrasados), con botón ✓ para darlos por hechos
+function mostrarRecordatorios(lista, empty) {
+  if (!lista.length) return;
+  const box = document.createElement("div");
+  box.className = "agenda-hoy recordatorios";
+  box.innerHTML = `<div class="agenda-tit">🔔 Tus recordatorios</div><div class="agenda-nota">Privados: solo los ves tú y el administrador.</div>` + lista.map((r) =>
+    `<div class="agenda-item rec-item" data-id="${escapeHtml(r.id)}"><span>${r.hora ? `<b>${escapeHtml(r.hora)}</b> ` : ""}${escapeHtml(r.texto)}${r.atrasado ? ' <em class="rec-atr">(pendiente)</em>' : ""}</span><button class="rec-ok" aria-label="Hecho">✓</button></div>`).join("");
+  box.querySelectorAll(".rec-ok").forEach((b) => (b.onclick = async () => {
+    const item = b.closest(".rec-item");
+    b.disabled = true;
+    try { await api("/api/recordatorio-hecho", { id: item.dataset.id }); item.remove(); if (!box.querySelector(".rec-item")) box.remove(); }
+    catch { b.disabled = false; }
+  }));
+  empty.after(box);
 }
 
 function renderHistory() {

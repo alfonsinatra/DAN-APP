@@ -150,3 +150,8 @@ body.reading .state-label { white-space: nowrap; overflow: hidden; text-overflow
 .agenda-item { padding: 4px 0; border-top: 1px solid rgba(92, 200, 255, .15); }
 .agenda-nota { margin-top: 6px; font-size: 12px; opacity: .75; }
 .agenda-btn { margin-top: 8px; width: 100%; min-height: 40px; font-size: 14px; }
+.recordatorios { border-color: rgba(255, 154, 60, .5); background: rgba(255, 154, 60, .08); box-shadow: 0 0 14px rgba(255, 154, 60, .15); }
+.recordatorios .agenda-tit { color: #ffd2a8; }
+.rec-item { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.rec-ok { flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255, 154, 60, .7); background: transparent; color: #ffd2a8; font-size: 16px; }
+.rec-atr { opacity: .7; font-size: 12px; }

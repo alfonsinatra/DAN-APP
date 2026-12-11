@@ -8,6 +8,7 @@ import { TOOL_PRESUPUESTO, crearPresupuesto } from "./presupuesto.js";
 import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
 import { TOOL_SUBCONTRATA, convertirSubcontrata } from "./subcontrata.js";
 import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
+import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
 
 const MAX_HISTORY = 20;
 const MAX_TEXT = 8000;
@@ -24,7 +25,14 @@ export default {
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
       if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY });
-      if (url.pathname === "/api/agenda") return json(await agendaHoy(env, user));
+      if (url.pathname === "/api/agenda") {
+        const [ag, recordatorios] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => [])]);
+        return json({ ...ag, recordatorios });
+      }
+      if (url.pathname === "/api/recordatorio-hecho" && request.method === "POST") {
+        const b = await request.json().catch(() => ({}));
+        return json({ ok: await marcarHecho(env, user, String(b.id || "")) });
+      }
       if (url.pathname === "/api/chat" && request.method === "POST") return await chat(request, env, user);
       if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env);
       if (url.pathname === "/api/stt" && request.method === "POST") return await stt(request, env);
@@ -170,6 +178,7 @@ async function chat(request, env, user) {
         TOOL_PARTE,
         TOOL_SUBCONTRATA,
         TOOL_AGENDA,
+        TOOL_RECORDATORIOS,
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -213,8 +222,8 @@ async function chat(request, env, user) {
         }
         continue;
       }
-      if (block.name === TOOL_AGENDA.name) {
-        const out = await consultarAgenda(env, block.input, user);
+      if (block.name === TOOL_AGENDA.name || block.name === TOOL_RECORDATORIOS.name) {
+        const out = block.name === TOOL_AGENDA.name ? await consultarAgenda(env, block.input, user) : await gestionarRecordatorios(env, block.input, user);
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
