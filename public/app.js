@@ -373,7 +373,37 @@ async function cargarStats(dias) {
     body.innerHTML = `<div class="stat-line">⚠️ ${escapeHtml(err.message)}</div>`;
   }
 }
-$("btnStats").onclick = abrirStats;
+// Menú desplegable de funciones de CEO (solo administrador)
+const CEO_PREGUNTAS = {
+  agenda: "¿Qué hay hoy en la agenda de todos? Dime quién va a cada sitio y qué está sin asignar.",
+  horas: "¿Cuántas horas ha hecho cada técnico este mes según los partes?",
+  margen: "¿Qué margen real llevamos en cada obra?",
+  pendientes: "¿Qué presupuestos siguen pendientes de respuesta y desde cuándo?",
+  recordatorios: "¿Qué recordatorios pendientes tienen todos los técnicos?",
+};
+$("btnStats").onclick = (ev) => { ev.stopPropagation(); $("ceoMenu").classList.toggle("hidden"); };
+document.addEventListener("click", (ev) => { if (!ev.target.closest("#ceoMenu")) $("ceoMenu").classList.add("hidden"); });
+$("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => {
+  $("ceoMenu").classList.add("hidden");
+  const a = b.dataset.a;
+  if (a === "stats") return abrirStats();
+  if (a === "presupuestos" || a === "equipo") {
+    releaseMic();
+    $("statsPanel").classList.remove("hidden");
+    const tab = document.querySelector(`.stats-tab[data-vista="${a}"]`);
+    return a === "presupuestos" ? cargarPresupuestos(tab) : cargarEquipo(tab);
+  }
+  if (a === "donde") { openCompose(true); textInput.value = "¿Dónde está "; autoGrow(); return; }
+  if (a === "resumen") {
+    addMessage("assistant", "📧 Enviando el resumen semanal a tu correo…");
+    try {
+      const r = await api("/api/ceo/resumen-semanal", {});
+      addMessage("assistant", r.ok ? "📧 Resumen semanal enviado a tu correo." : "⚠️ No se ha podido enviar el resumen (revisa el correo de Resend en Cloudflare).", { error: !r.ok });
+    } catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+    return;
+  }
+  if (CEO_PREGUNTAS[a]) send(CEO_PREGUNTAS[a]);
+}));
 $("statsClose").onclick = () => $("statsPanel").classList.add("hidden");
 document.querySelectorAll(".stats-tab").forEach((b) => (b.onclick = () => {
   if (b.dataset.vista === "presupuestos") return cargarPresupuestos(b);

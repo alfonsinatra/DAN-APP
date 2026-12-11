@@ -29,7 +29,7 @@
   <header class="top">
     <div class="who"><span class="dot"></span><span id="userName">—</span></div>
     <div class="top-actions">
-      <button id="btnStats" class="icon-btn hidden" title="Estadísticas" aria-label="Estadísticas">📊</button>
+      <button id="btnStats" class="icon-btn hidden" title="Funciones de CEO" aria-label="Funciones de CEO" aria-haspopup="menu">👑</button>
       <button id="btnVoice" class="icon-btn" title="Voz activada" aria-label="Voz">🔊</button>
       <button id="btnNew" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">✚</button>
       <button id="btnLogout" class="icon-btn" title="Salir" aria-label="Salir">⏻</button>
@@ -73,6 +73,19 @@
   </footer>
 
   <!-- Cierre del parte: fotos + firma -->
+  <div id="ceoMenu" class="ceo-menu hidden" role="menu" aria-label="Funciones de administrador">
+    <div class="ceo-tit">👑 Funciones de CEO</div>
+    <button data-a="stats">📊 <span>Estadísticas de uso</span></button>
+    <button data-a="presupuestos">💶 <span>Presupuestos y margen</span></button>
+    <button data-a="equipo">🗺️ <span>Mapa del equipo</span></button>
+    <button data-a="donde">📍 <span>¿Dónde está…?</span></button>
+    <button data-a="agenda">📅 <span>Agenda de todos hoy</span></button>
+    <button data-a="horas">⏱️ <span>Horas por técnico (mes)</span></button>
+    <button data-a="margen">📈 <span>Margen real por obra</span></button>
+    <button data-a="pendientes">⚠️ <span>Presupuestos sin respuesta</span></button>
+    <button data-a="recordatorios">🔔 <span>Recordatorios de todos</span></button>
+    <button data-a="resumen">📧 <span>Enviarme el resumen semanal</span></button>
+  </div>
   <section id="statsPanel" class="stats-panel hidden" aria-label="Estadísticas">
     <div class="stats-head">
       <b>📊 Estadísticas de DAN</b>
