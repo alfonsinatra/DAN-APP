@@ -2,3 +2,7 @@ node_modules/
 .dev.vars
 .wrangler/
 wrangler.test.toml
+android/.gradle/
+android/app/build/
+android/build/
+*.jks
