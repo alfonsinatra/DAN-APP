@@ -985,7 +985,13 @@ function abrirLeads() { $("leadsTit").textContent = "📞 Avisos de Carolina"; $
 $("btnCarolina").onclick = abrirLeads;
 $("leadsClose").onclick = () => $("leadsPanel").classList.add("hidden");
 async function badgeCarolina() {
-  if (!store.token || $("btnCarolina").classList.contains("hidden")) return;
+  if (!store.token) return;
+  // Dirección: no gestiona los avisos, pero ve en 👑 cuántos siguen sin atender
+  if ($("btnCarolina").classList.contains("hidden")) {
+    if (!perfilRol.admin) return;
+    try { const d = await api("/api/leads/stats", { periodo: "mes" }); const n = d.sin_contestar || 0; ["ceoBadge", "ceoLeadsBadge"].forEach((id) => { $(id).textContent = n > 9 ? "9+" : String(n); $(id).classList.toggle("hidden", !n); }); } catch {}
+    return;
+  }
   try { const d = await api("/api/leads", {}); const n = d.resumen.sin_contestar; $("carolinaBadge").textContent = n > 9 ? "9+" : String(n); $("carolinaBadge").classList.toggle("hidden", !n); } catch {}
 }
 setInterval(() => { if (!document.hidden) badgeCarolina(); }, 180000);
@@ -1916,7 +1922,7 @@ const ACCESOS = [
   { id: "parte", ico: "📋", txt: "Parte", ver: () => true },
   { id: "averias", ico: "🔧", txt: "Averías", ver: () => averiasCache && (averiasCache.ok || averiasCache.activa), run: () => abrirAverias(), badge: () => +($("averiasBadge").classList.contains("hidden") ? 0 : $("averiasBadge").textContent.replace("+", "")) || 0 },
   { id: "agenda", ico: "📅", txt: "Mi día", ver: () => true, run: () => send("¿Qué tengo hoy?") },
-  { id: "carolina", ico: "📞", txt: "Carolina", ver: () => perfilRol.carolina, run: () => abrirLeads() },
+  { id: "carolina", ico: "📞", txt: "Carolina", ver: () => perfilRol.carolina, run: () => abrirLeads(), badge: () => +($("carolinaBadge").classList.contains("hidden") ? 0 : $("carolinaBadge").textContent.replace("+", "")) || 0 },
   { id: "rrhh", ico: "🗂️", txt: "RR. HH.", ver: () => fichRol.oficina, run: () => abrirRRHH("pendientes"), badge: () => portalAvisos.rrhh || 0 },
   { id: "vacequipo", ico: "🏖️", txt: "Vacaciones de todos", ver: () => fichRol.oficina, run: () => abrirRRHH("equipo") },
   { id: "fichequipo", ico: "⏱️", txt: "Fichajes equipo", ver: () => fichRol.oficina, run: () => { fichVista = "hoy"; fichDetalle = null; abrirFichajes(); } },
@@ -1968,13 +1974,19 @@ function badgesBarra() {
     const a = ACCESOS.find((x) => x.id === b.dataset.acc); const i = b.querySelector(".acc-badge");
     if (!a?.badge || !i) return; const n = a.badge(); i.textContent = n > 9 ? "9+" : String(n); i.classList.toggle("hidden", !n);
   });
+  // ⋯ Más: suma lo pendiente de lo que no está en la barra
+  const mas = $("btnMas"); if (!mas) return;
+  const enBarra = new Set(barraActual());
+  const n = accesosDisponibles().filter((a) => !enBarra.has(a.id) && a.badge).reduce((t, a) => t + (a.badge() || 0), 0);
+  let i = mas.querySelector(".acc-badge"); if (!i) { i = document.createElement("i"); i.className = "badge acc-badge"; mas.appendChild(i); }
+  i.textContent = n > 9 ? "9+" : String(n); i.classList.toggle("hidden", !n);
 }
 function actualizarVolver() { document.querySelectorAll(".portal-volver").forEach((b) => b.classList.toggle("hidden", fichRol.dueno || !desdePortal)); }
 function abrirMas() {
   releaseMic();
   const enBarra = new Set(barraActual());
   $("masTit").textContent = "Más";
-  $("masBody").innerHTML = `<div class="mas-grid">${accesosDisponibles().filter((a) => !enBarra.has(a.id)).map((a) => `<button class="btn mas-item" data-id="${a.id}"><span class="ico">${a.ico}</span><span>${escF(a.txt)}</span></button>`).join("")}</div>
+  $("masBody").innerHTML = `<div class="mas-grid">${accesosDisponibles().filter((a) => !enBarra.has(a.id)).map((a) => `<button class="btn mas-item" data-id="${a.id}"><span class="ico">${a.ico}</span><span>${escF(a.txt)}</span>${a.badge && a.badge() ? `<i class="badge acc-badge">${a.badge() > 9 ? "9+" : a.badge()}</i>` : ""}</button>`).join("")}</div>
     <div class="av-acc"><button class="btn" id="masIdioma">🌐 Idioma</button></div>
     <button class="btn primary fich-grande" id="masPers">⚙️ Personalizar mi barra</button>`;
   $("masIdioma").onclick = elegirIdioma;
@@ -2021,6 +2033,7 @@ async function guardarBarra(b) {
 }
 try { barraUsuario = JSON.parse(localStorage.getItem("dan_barra") || "null"); } catch {}
 new MutationObserver(badgesBarra).observe($("averiasBadge"), { childList: true, attributes: true });
+new MutationObserver(badgesBarra).observe($("carolinaBadge"), { childList: true, attributes: true });
 new MutationObserver(badgesBarra).observe($("portalBadge"), { childList: true, attributes: true });
 
 // ---------------- 👥 Personal: altas, bajas y cambios (dirección y RR. HH.) ----------------

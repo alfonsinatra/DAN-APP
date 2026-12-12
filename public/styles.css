@@ -456,3 +456,6 @@ body.perfil-oficina #btnAverias, body.perfil-oficina #btnConduccion { display: n
 .rr-aj input, .rr-motivo input { width: 90px; background: #071a30; color: #e8f6ff; border: 1px solid var(--line); border-radius: 9px; padding: 6px; font-size: 16px; }
 .rr-motivo { margin: 10px 0; } .rr-motivo input { width: auto; flex: 1; }
 #rrhhAnio { background: #071a30; color: #e8f6ff; border: 1px solid var(--line); border-radius: 9px; padding: 6px; width: 90px; font-size: 16px; }
+#btnStats, #ceoMenu button, #btnMas, .mas-item { position: relative; }
+#ceoMenu button .badge { position: static; margin-left: auto; display: inline-block; }
+#ceoMenu button .badge.hidden { display: none; }
