@@ -2981,3 +2981,4 @@ $("condHablar").onclick = () => {
 };
 $("condAverias").onclick = () => send("¿Qué averías hay pendientes?");
 $("condAgenda").onclick = () => send("¿Qué tengo hoy?");
+window.DAN_OK = true; document.getElementById("danArranque")?.remove();

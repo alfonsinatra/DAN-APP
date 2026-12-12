@@ -11,6 +11,28 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <style>html,body{background:#050b16;color:#cfe3ff}#danArranque{position:fixed;inset:auto 16px 40% 16px;z-index:99999;text-align:center;font:16px -apple-system,system-ui,sans-serif;color:#cfe3ff}#danArranque button{margin-top:12px;padding:12px 18px;border-radius:12px;border:1px solid #4aa3ff;background:#0d2a4a;color:#fff;font-size:16px}#danArranque pre{white-space:pre-wrap;font-size:12px;opacity:.8;text-align:left;max-height:30vh;overflow:auto}</style>
+  <script>
+  // Red de seguridad al arrancar: si algo falla, se ve el error y un botón para reparar (borra la copia guardada y recarga).
+  (function () {
+    var errores = [];
+    function caja(titulo) {
+      var d = document.getElementById("danArranque");
+      if (!d) { d = document.createElement("div"); d.id = "danArranque"; (document.body || document.documentElement).appendChild(d); }
+      d.innerHTML = "<b>" + titulo + "</b><pre></pre><button type=button>🔧 Reparar DAN</button>";
+      d.querySelector("pre").textContent = errores.join("\n").slice(0, 1500);
+      d.querySelector("button").onclick = function () {
+        var p = [];
+        try { if (navigator.serviceWorker) p.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); })); } catch (e) {}
+        try { if (window.caches) p.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })); } catch (e) {}
+        Promise.all(p).catch(function () {}).then(function () { location.replace("/?r=" + Date.now()); });
+      };
+    }
+    window.addEventListener("error", function (e) { errores.push((e.message || "Error") + " (" + String(e.filename || "").split("/").pop() + ":" + (e.lineno || "") + ")"); if (!window.DAN_OK) caja("DAN no ha podido arrancar"); });
+    window.addEventListener("unhandledrejection", function (e) { errores.push("Promesa: " + ((e.reason && e.reason.message) || e.reason)); });
+    setTimeout(function () { if (!window.DAN_OK) caja("DAN está tardando en arrancar"); }, 9000);
+  })();
+  </script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
