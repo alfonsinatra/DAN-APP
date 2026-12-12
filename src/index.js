@@ -22,6 +22,7 @@ import { clavePublica, altaPush, enviarPush } from "./push.js";
 import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, importarHistorico, esEquipoCarolina, avisosLeads, TOOL_CAROLINA, carolinaTool } from "./leads.js";
 import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo, enviarBorrador, descartarBorrador } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
+import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -42,6 +43,8 @@ export default {
       })().catch((e) => console.error("Averías", e?.message)));
       // Clientes del chatbot telefónico (correos) -> Trello o lead comercial
       ctx.waitUntil(leadsNuevos(env).catch((e) => console.error("Leads", e?.message)));
+      // Fichajes: recordatorio a la hora de entrada/salida y salida automática si no se fichó
+      ctx.waitUntil(cronFichajes(env).catch((e) => console.error("Fichajes", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
@@ -65,7 +68,7 @@ export default {
       if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
-      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user) });
+      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user) });
       if (url.pathname.startsWith("/api/ceo/")) {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
@@ -99,6 +102,7 @@ export default {
         const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
         if (admin) avisos.push(...(await avisosCorreo(env, user).catch(() => [])));
         if (esEquipoCarolina(env, user)) avisos.push(...(await avisosLeads(env).catch(() => [])));
+        if (gestionaFichajes(env, user)) avisos.push(...(await avisosFichaje(env).catch(() => [])));
         return json({ ...ag, recordatorios, avisos });
       }
       if (url.pathname === "/api/averias") {
@@ -149,6 +153,30 @@ export default {
       if (url.pathname === "/api/averias/config") {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         return json(trelloConfigurado(env) ? await estructura(env, true).catch((e) => ({ ok: false, motivo: e.message })) : { ok: false, motivo: "Faltan TRELLO_KEY y TRELLO_TOKEN en Cloudflare." });
+      }
+      // Registro de jornada (fichajes)
+      if (url.pathname.startsWith("/api/fichaje/")) {
+        if (!env.DAN_KV) return json({ error: "Fichaje no disponible (falta KV)" }, 501);
+        const b = url.pathname === "/api/fichaje/pdf" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
+        const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+        if (url.pathname === "/api/fichaje/fichar") return res(await fichar(env, user, b));
+        if (url.pathname === "/api/fichaje/mio") return json(await misFichajes(env, user, b.mes));
+        if (url.pathname === "/api/fichaje/pdf") {
+          const quien = b.user || user, mes = /^\d{4}-\d{2}$/.test(b.mes || "") ? b.mes : new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 7);
+          if (quien.toLowerCase() !== user.toLowerCase() && !gestionaFichajes(env, user)) return json({ error: "Solo puedes ver tus propios fichajes" }, 403);
+          const bytes = await pdfMes(env, quien, mes);
+          if (!bytes) return json({ error: "Persona desconocida" }, 404);
+          return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="registro-jornada-${quien}-${mes}.pdf"`, "Cache-Control": "no-store" } });
+        }
+        if (url.pathname === "/api/fichaje/firmar") return res(await firmarMes(env, user, b));
+        if (!gestionaFichajes(env, user)) return json({ error: "Solo para oficina" }, 403);
+        if (url.pathname === "/api/fichaje/hoy") return json(await panelHoy(env));
+        if (url.pathname === "/api/fichaje/mes") { const out = await panelMes(env, b.mes, b.user); return json(out, out.error ? 400 : 200); }
+        if (url.pathname === "/api/fichaje/oficina") return res(await ficharPorOficina(env, user, b));
+        if (url.pathname === "/api/fichaje/corregir") return res(await corregirFichaje(env, user, b));
+        if (url.pathname === "/api/fichaje/ausencia") return res(await ausenciaFichaje(env, user, b));
+        if (url.pathname === "/api/fichaje/enviar-informe") return json(await informeMensual(env, { mes: /^\d{4}-\d{2}$/.test(b.mes || "") ? b.mes : undefined, forzar: true }));
+        return json({ error: "Ruta no encontrada" }, 404);
       }
       if (url.pathname === "/api/push/clave") return json({ clave: env.DAN_KV ? await clavePublica(env) : "" });
       if (url.pathname === "/api/push/alta" && request.method === "POST") return json(await altaPush(env, user, (await request.json().catch(() => ({}))).sub));
@@ -327,6 +355,7 @@ async function chat(request, env, user, ctx) {
         TOOL_LOCALIZAR,
         TOOL_HISTORIAL,
         TOOL_MANUAL,
+        ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
         ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
@@ -390,6 +419,12 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_FICHAJE.name) {
+        const out = await fichajeTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        if (out.accion) acciones.push(out.accion);
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name === TOOL_CAROLINA.name) {

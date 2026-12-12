@@ -1119,9 +1119,227 @@ async function renovarPush() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { cargarAverias(); if (store.conduccion && store.token) setTimeout(() => arrancarConduccion(true), 600); } });
 setInterval(() => { if (!document.hidden) cargarAverias(); }, 180000);
 
+// ---------------- Fichajes (registro de jornada) ----------------
+// Cada uno ficha con un toque (hora real + ubicación de ese momento). Oficina (Sandra) y el administrador ven a todos,
+// fichan por otros con motivo, corrigen (sin borrar nunca), sacan el PDF mensual y lo pueden firmar en pantalla.
+let fichRol = { ficha: false, oficina: false }, fichVista = "mio", fichMesSel = null, fichDetalle = null;
+const escF = (x) => escapeHtml(String(x ?? ""));
+const mesActual = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 7);
+const horaAhora = () => new Date().toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const fechaHoy = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+const nomMes = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 15).toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+const hNum = (h) => String(h).replace(".", ",");
+function ubicacionAhora() {
+  return new Promise((ok) => {
+    if (!navigator.geolocation) return ok(null);
+    navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, prec: p.coords.accuracy }), () => ok(null), { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
+  });
+}
+async function hacerFichaje(tipo, origen = "app") {
+  const geo = await ubicacionAhora();
+  return api("/api/fichaje/fichar", { tipo, geo, origen });
+}
+function abrirFichajes(opts = {}) {
+  $("fichajePanel").classList.remove("hidden");
+  $("fichMsg").textContent = "";
+  if (opts.fichar) fichVista = "mio";
+  else if (fichRol.oficina && !opts.mio) fichVista = fichVista === "mio" && !fichRol.ficha ? "hoy" : fichVista;
+  pintarTabsFich();
+  cargarFich(opts);
+}
+$("btnFichaje").onclick = () => abrirFichajes();
+$("fichajeClose").onclick = () => $("fichajePanel").classList.add("hidden");
+function pintarTabsFich() {
+  const tabs = [];
+  if (fichRol.ficha) tabs.push(["mio", "Lo mío"]);
+  if (fichRol.oficina) tabs.push(["hoy", "Hoy"], ["mes", "Mes"]);
+  $("fichTabs").classList.toggle("hidden", tabs.length < 2);
+  if (!tabs.some((t) => t[0] === fichVista)) fichVista = tabs[0]?.[0] || "mio";
+  $("fichTabs").innerHTML = tabs.map(([k, t]) => `<button class="btn stats-tab ${k === fichVista ? "active" : ""}" data-k="${k}">${t}</button>`).join("");
+  $("fichTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { fichVista = b.dataset.k; fichDetalle = null; pintarTabsFich(); cargarFich(); }));
+}
+async function cargarFich(opts = {}) {
+  const body = $("fichBody");
+  body.innerHTML = "Cargando…";
+  try {
+    if (fichVista === "mio") pintarMio(await api("/api/fichaje/mio", { mes: fichMesSel || mesActual() }), opts);
+    else if (fichVista === "hoy") pintarHoy(await api("/api/fichaje/hoy", {}));
+    else if (fichDetalle) pintarDetalle(await api("/api/fichaje/mes", { mes: fichMesSel || mesActual(), user: fichDetalle }));
+    else pintarMes(await api("/api/fichaje/mes", { mes: fichMesSel || mesActual() }));
+  } catch (e) { body.innerHTML = `<div class="stat-line">⚠️ ${escF(e.message)}</div>`; }
+}
+function chipsFich(f) {
+  return [f.origen === "oficina" ? `<span class="fich-chip">oficina (${escF(f.por)})</span>` : "", f.origen === "auto" ? `<span class="fich-chip">automático</span>` : "",
+    f.original ? `<span class="fich-chip">corregido (era ${escF(f.original)})</span>` : "", f.anulado ? `<span class="fich-chip alerta">anulado</span>` : "",
+    f.ubicacion ? `<a class="fich-chip" href="${escF(f.ubicacion)}" target="_blank" rel="noopener">📍</a>` : ""].join("");
+}
+function diaHtml(d, gestion) {
+  const fecha = new Date(d.fecha + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
+  return `<div class="fich-dia"><div class="fich-dia-h"><b>${escF(fecha)}</b><span>${d.horas ? hNum(d.horas) + " h" : ""}${d.extra ? ` · extra ${hNum(d.extra)} h` : ""}</span></div>
+    ${d.ausencia ? `<div class="fich-f">🏖️ ${escF(d.ausencia.clase)}${d.ausencia.motivo ? " · " + escF(d.ausencia.motivo) : ""}</div>` : ""}
+    ${d.fichajes.map((f) => `<div class="fich-f ${f.anulado ? "tachado" : ""}">${f.tipo === "entrada" ? "▶️ Entrada" : "⏹️ Salida"} <b>${escF(f.hora)}</b> ${chipsFich(f)}${gestion ? ` <button class="btn fich-mini" data-corr="${escF(f.id)}" data-hora="${escF(f.hora)}">Corregir</button>` : ""}
+      ${f.motivo ? `<div class="fich-mot">${escF(f.motivo)}</div>` : ""}${f.correcciones.map((c) => `<div class="fich-mot">✏️ ${escF(c.cuando)} · ${escF(c.por)}: ${c.anular ? "anulado" : "→ " + escF(c.hora_nueva)} · ${escF(c.motivo)}</div>`).join("")}</div>`).join("")}</div>`;
+}
+function pintarMio(d, opts = {}) {
+  const h = d.hoy || {};
+  const sig = h.siguiente || "entrada";
+  const body = $("fichBody");
+  body.innerHTML = `<div class="fich-hoy">
+      <div class="fich-estado">Hoy: ${h.entrada ? `entrada <b>${escF(h.entrada)}</b>` : "sin entrada"}${h.salida ? ` · salida <b>${escF(h.salida)}</b>` : ""}${h.ausencia ? ` · ${escF(h.ausencia)}` : ""}</div>
+      ${d.ficha ? `<button id="fichBtn" class="btn primary fich-grande ${opts.fichar === sig ? "fich-pulso" : ""}">⏱️ FICHAR ${sig.toUpperCase()}</button>
+      <div class="fich-nota">Se guarda la hora de ahora y la ubicación del móvil solo en este momento. También puedes decir «DAN, ficho ${sig}».</div>` : ""}
+    </div>
+    <h4>${escF(nomMes(d.mes))}</h4>
+    <div class="fich-res">${d.resumen.dias_trabajados} días · ${hNum(d.resumen.horas)} h${d.resumen.extra ? ` · extra ${hNum(d.resumen.extra)} h` : ""}</div>
+    <div class="av-acc"><input type="month" id="fichMes" value="${escF(d.mes)}"><button class="btn" id="fichPdf">📄 Mi registro (PDF)</button><button class="btn" id="fichFirmar">✍️ Firmar</button></div>
+    ${d.dias.map((x) => diaHtml(x, false)).join("") || `<div class="stat-line">Sin fichajes este mes.</div>`}`;
+  const b = $("fichBtn");
+  if (b) b.onclick = async () => {
+    b.disabled = true; b.textContent = "Fichando… (tomando ubicación)";
+    try { const r = await hacerFichaje(sig, opts.fichar ? "aviso" : "app"); $("fichMsg").textContent = "✅ " + r.texto; if (store.voice) speak(r.texto); }
+    catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; }
+    cargarFich(); refrescarFichBadge();
+  };
+  $("fichMes").onchange = (e) => { fichMesSel = e.target.value; cargarFich(); };
+  $("fichPdf").onclick = () => abrirPdfFich(store.name, d.mes, $("fichPdf"));
+  $("fichFirmar").onclick = () => panelFirmaFich(store.name, d.mes);
+}
+function pintarHoy(d) {
+  const body = $("fichBody");
+  body.innerHTML = `<div class="fich-res">${escF(new Date(d.fecha + "T12:00:00").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }))} · horario ${escF(d.horario)}${d.laborable ? "" : " · no laborable"}</div>
+    ${d.sin_entrada.length ? `<div class="fich-alerta">Sin fichar entrada: ${d.sin_entrada.map(escF).join(", ")}</div>` : ""}
+    ${d.filas.map((f) => `<div class="fich-fila" data-u="${escF(f.user)}">
+      <div class="fich-fila-h"><b>${escF(f.user)}</b><span>${f.ausencia ? "🏖️ " + escF(f.ausencia) : `${f.entrada ? "▶️ " + escF(f.entrada) : "▶️ —"} ${f.salida ? "⏹️ " + escF(f.salida) : f.entrada ? "· trabajando" : ""}`}</span></div>
+      <div class="fich-fila-c">${f.oficina ? '<span class="fich-chip">oficina</span>' : ""}${f.auto ? '<span class="fich-chip">automático</span>' : ""}${f.sin_ubicacion ? '<span class="fich-chip">sin ubicación</span>' : ""}
+      <button class="btn fich-mini" data-por="${escF(f.user)}" data-tipo="${escF(f.siguiente)}">＋ Fichar ${escF(f.siguiente)} por oficina</button>
+      <button class="btn fich-mini" data-aus="${escF(f.user)}">Ausencia</button></div></div>`).join("")}`;
+  body.querySelectorAll("[data-por]").forEach((b) => (b.onclick = () => formOficina(b, b.dataset.por, b.dataset.tipo)));
+  body.querySelectorAll("[data-aus]").forEach((b) => (b.onclick = () => formAusencia(b, b.dataset.aus)));
+}
+function formOficina(btn, user, tipo) {
+  const f = document.createElement("div");
+  f.className = "fich-form";
+  f.innerHTML = `<div class="av-acc"><select class="fo-tipo"><option value="entrada">Entrada</option><option value="salida">Salida</option></select><input type="date" class="fo-fecha" value="${fechaHoy()}"><input type="time" class="fo-hora" value="${horaAhora()}"></div>
+    <input class="fo-mot" placeholder="Motivo (obligatorio): p. ej. «me lo ha pedido por teléfono»" maxlength="300">
+    <div class="av-acc"><button class="btn primary fo-ok">Guardar fichaje de ${escF(user)}</button><button class="btn fo-no">Cancelar</button></div>`;
+  f.querySelector(".fo-tipo").value = tipo;
+  btn.closest(".fich-fila, .fich-dia, .stats-body").appendChild(f); btn.disabled = true;
+  f.querySelector(".fo-no").onclick = () => { f.remove(); btn.disabled = false; };
+  f.querySelector(".fo-ok").onclick = async () => {
+    try { const r = await api("/api/fichaje/oficina", { user, tipo: f.querySelector(".fo-tipo").value, fecha: f.querySelector(".fo-fecha").value, hora: f.querySelector(".fo-hora").value, motivo: f.querySelector(".fo-mot").value }); $("fichMsg").textContent = "✅ " + r.texto; cargarFich(); }
+    catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; }
+  };
+}
+function formAusencia(btn, user) {
+  const f = document.createElement("div");
+  f.className = "fich-form";
+  f.innerHTML = `<div class="av-acc"><input type="date" class="fa-fecha" value="${fechaHoy()}"><select class="fa-clase"><option>vacaciones</option><option>baja</option><option>permiso</option><option>festivo</option><option>otro</option></select></div>
+    <input class="fa-mot" placeholder="Nota (opcional)" maxlength="300"><div class="av-acc"><button class="btn primary fa-ok">Guardar ausencia de ${escF(user)}</button><button class="btn fa-no">Cancelar</button></div>`;
+  btn.closest(".fich-fila, .stats-body").appendChild(f); btn.disabled = true;
+  f.querySelector(".fa-no").onclick = () => { f.remove(); btn.disabled = false; };
+  f.querySelector(".fa-ok").onclick = async () => {
+    try { const r = await api("/api/fichaje/ausencia", { user, fecha: f.querySelector(".fa-fecha").value, clase: f.querySelector(".fa-clase").value, motivo: f.querySelector(".fa-mot").value }); $("fichMsg").textContent = "✅ " + r.texto; cargarFich(); }
+    catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; }
+  };
+}
+function pintarMes(d) {
+  const body = $("fichBody");
+  body.innerHTML = `<div class="av-acc"><input type="month" id="fichMes" value="${escF(d.mes)}"><button class="btn" id="fichEnviar">📧 Enviar todos los PDF a oficina</button></div>
+    <div class="fich-tabla"><div class="fich-tr fich-th"><span>Persona</span><span>Días</span><span>Horas</span><span>Extra</span><span></span></div>
+    ${d.filas.map((f) => `<div class="fich-tr"><span><b>${escF(f.user)}</b>${f.firmado ? ' <span class="fich-chip">✍️ firmado</span>' : ""}${f.integridad ? "" : ' <span class="fich-chip alerta">revisar</span>'}</span><span>${f.dias_trabajados}</span><span>${hNum(f.horas)}</span><span>${hNum(f.extra)}</span>
+      <span class="fich-acc"><button class="btn fich-mini" data-det="${escF(f.user)}">Ver</button><button class="btn fich-mini" data-pdf="${escF(f.user)}">PDF</button><button class="btn fich-mini" data-fir="${escF(f.user)}">Firmar</button></span></div>`).join("")}</div>
+    <div class="fich-nota">El PDF de cada persona trae cada día con entrada y salida, lo fichado por oficina, las salidas automáticas, el total de horas y huecos para firma y fecha. El día 1 de cada mes se envían todos por correo a oficina.</div>`;
+  $("fichMes").onchange = (e) => { fichMesSel = e.target.value; cargarFich(); };
+  $("fichEnviar").onclick = async () => {
+    $("fichEnviar").disabled = true;
+    try { const r = await api("/api/fichaje/enviar-informe", { mes: d.mes }); $("fichMsg").textContent = r.ok ? `✅ Enviados ${r.enviados} PDF a ${r.to}.` : "⚠️ No se ha podido enviar: " + (r.motivo || ""); }
+    catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; }
+    $("fichEnviar").disabled = false;
+  };
+  body.querySelectorAll("[data-det]").forEach((b) => (b.onclick = () => { fichDetalle = b.dataset.det; cargarFich(); }));
+  body.querySelectorAll("[data-pdf]").forEach((b) => (b.onclick = () => abrirPdfFich(b.dataset.pdf, d.mes, b)));
+  body.querySelectorAll("[data-fir]").forEach((b) => (b.onclick = () => panelFirmaFich(b.dataset.fir, d.mes)));
+}
+function pintarDetalle(d) {
+  const body = $("fichBody");
+  body.innerHTML = `<div class="av-acc"><button class="btn" id="fichVolver">← Volver</button><button class="btn" id="fichPdfU">📄 PDF</button><button class="btn" id="fichFirU">✍️ Firmar</button><button class="btn" id="fichPorU">＋ Fichar por oficina</button></div>
+    <h4>${escF(d.user)} · ${escF(nomMes(d.mes))}</h4><div class="fich-res">${d.resumen.dias_trabajados} días · ${hNum(d.resumen.horas)} h${d.resumen.extra ? ` · extra ${hNum(d.resumen.extra)} h` : ""}${d.integridad ? "" : " · ⚠️ el registro no cuadra con su huella"}</div>
+    ${d.dias.map((x) => diaHtml(x, true)).join("") || `<div class="stat-line">Sin fichajes este mes.</div>`}`;
+  $("fichVolver").onclick = () => { fichDetalle = null; cargarFich(); };
+  $("fichPdfU").onclick = () => abrirPdfFich(d.user, d.mes, $("fichPdfU"));
+  $("fichFirU").onclick = () => panelFirmaFich(d.user, d.mes);
+  $("fichPorU").onclick = () => formOficina($("fichPorU"), d.user, "entrada");
+  body.querySelectorAll("[data-corr]").forEach((b) => (b.onclick = () => {
+    const f = document.createElement("div");
+    f.className = "fich-form";
+    f.innerHTML = `<div class="av-acc"><input type="time" class="fc-hora" value="${escF(b.dataset.hora)}"><label class="fich-lbl"><input type="checkbox" class="fc-anular"> Anular</label></div>
+      <input class="fc-mot" placeholder="Motivo de la corrección (obligatorio)" maxlength="300"><div class="av-acc"><button class="btn primary fc-ok">Guardar corrección</button><button class="btn fc-no">Cancelar</button></div>
+      <div class="fich-nota">El fichaje original no se borra: queda guardado junto a la corrección.</div>`;
+    b.closest(".fich-f").appendChild(f); b.disabled = true;
+    f.querySelector(".fc-no").onclick = () => { f.remove(); b.disabled = false; };
+    f.querySelector(".fc-ok").onclick = async () => {
+      try { const r = await api("/api/fichaje/corregir", { user: d.user, mes: d.mes, id: b.dataset.corr, hora: f.querySelector(".fc-hora").value, anular: f.querySelector(".fc-anular").checked, motivo: f.querySelector(".fc-mot").value }); $("fichMsg").textContent = "✅ " + r.texto; cargarFich(); }
+      catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; }
+    };
+  }));
+}
+async function abrirPdfFich(user, mes, btn) {
+  const txt = btn.textContent; btn.disabled = true; btn.textContent = "…";
+  try {
+    const r = await fetch(`/api/fichaje/pdf?user=${encodeURIComponent(user)}&mes=${encodeURIComponent(mes)}`, { headers: { Authorization: "Bearer " + store.token } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Error " + r.status);
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.download = `Registro-jornada-${mes}-${user}.pdf`; a.className = "btn fich-mini"; a.textContent = "📄 Abrir PDF";
+    btn.replaceWith(a); a.click();
+  } catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; btn.disabled = false; btn.textContent = txt; }
+}
+// Firma en pantalla del registro mensual (la persona firma con el dedo; si lo presenta oficina, queda anotado)
+function panelFirmaFich(user, mes) {
+  const body = $("fichBody");
+  body.innerHTML = `<h4>Firma del registro de ${escF(nomMes(mes))}</h4>
+    <div class="fich-nota"><b>${escF(user)}</b>: revisa tu registro (botón PDF) y, si estás conforme con lo que pone, firma aquí con el dedo.</div>
+    <div class="av-acc"><button class="btn" id="ffPdf">📄 Ver el registro</button></div>
+    <canvas id="ffCanvas" class="fich-firma"></canvas>
+    <div class="av-acc"><button class="btn primary" id="ffOk">✍️ Firmar y guardar</button><button class="btn" id="ffBorrar">Borrar</button><button class="btn" id="ffNo">Cancelar</button></div>`;
+  const cv = $("ffCanvas"), k = Math.min(2, window.devicePixelRatio || 1);
+  const r = cv.getBoundingClientRect(); cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k);
+  const cx = cv.getContext("2d"); cx.scale(k, k); cx.lineWidth = 2.4; cx.lineCap = "round"; cx.lineJoin = "round"; cx.strokeStyle = "#0b1f4d";
+  const fondo = () => { cx.fillStyle = "#fff"; cx.fillRect(0, 0, r.width, r.height); };
+  fondo();
+  let pinta = false, ult = null, hecha = false;
+  const pos = (e) => { const b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  cv.onpointerdown = (e) => { pinta = true; ult = pos(e); cv.setPointerCapture(e.pointerId); };
+  cv.onpointermove = (e) => { if (!pinta) return; const p = pos(e); cx.beginPath(); cx.moveTo(ult.x, ult.y); cx.lineTo(p.x, p.y); cx.stroke(); ult = p; hecha = true; };
+  cv.onpointerup = cv.onpointercancel = () => { pinta = false; };
+  $("ffBorrar").onclick = () => { fondo(); hecha = false; };
+  $("ffNo").onclick = () => cargarFich();
+  $("ffPdf").onclick = () => abrirPdfFich(user, mes, $("ffPdf"));
+  $("ffOk").onclick = async () => {
+    if (!hecha) { $("fichMsg").textContent = "⚠️ Falta la firma."; return; }
+    $("ffOk").disabled = true; $("ffOk").textContent = "Guardando…";
+    try {
+      const out = await api("/api/fichaje/firmar", { user, mes, firma: cv.toDataURL("image/png") });
+      $("fichMsg").textContent = `✅ Registro firmado${out.drive ? " y guardado en Drive (DAN → Fichajes)" : ""}.`;
+      const bytes = Uint8Array.from(atob(out.pdf), (c) => c.charCodeAt(0));
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); a.target = "_blank"; a.download = `Registro-jornada-${mes}-${user}-firmado.pdf`; a.className = "btn"; a.textContent = "📄 Abrir el PDF firmado";
+      body.innerHTML = ""; body.appendChild(a);
+    } catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; $("ffOk").disabled = false; $("ffOk").textContent = "✍️ Firmar y guardar"; }
+  };
+}
+async function refrescarFichBadge() {
+  if (!fichRol.ficha) return;
+  try { const d = await api("/api/fichaje/mio", {}); const pend = d.hoy && !d.hoy.ausencia && !d.hoy.entrada; $("fichajeBadge").textContent = "!"; $("fichajeBadge").classList.toggle("hidden", !pend); } catch {}
+}
+// «DAN, ficho entrada» se ficha directamente, sin pasar por la IA
+const FICHAR_RE = /^(?:oye\s+)?(?:dan[,\s]+)?(?:ficho|fichar|f[ií]chame|ficha(?:r)?me|quiero fichar|voy a fichar)\s+(?:la\s+|mi\s+)?(entrada|salida)\b/i;
+async function ficharPorVoz(tipo) {
+  try { const r = await hacerFichaje(tipo, "voz"); addMessage("assistant", "⏱️ " + r.texto); speak(r.texto); refrescarFichBadge(); }
+  catch (e) { addMessage("assistant", "⚠️ " + e.message, { error: true }); speak(e.message); }
+}
+
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
-  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel"].map((id) => document.getElementById(id)).filter(Boolean);
   const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
   const obsP = new MutationObserver(mirar);
   paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));
@@ -1317,6 +1535,8 @@ async function send(text) {
   if (busy) return;
   if (!text && !pendingPhoto) return;
   stopSpeaking();
+  const mf = !pendingPhoto && fichRol.ficha && text.match(FICHAR_RE);
+  if (mf) { addMessage("user", text); return ficharPorVoz(mf[1].toLowerCase()); }
   $("averiasPanel").classList.add("hidden"); // lo que se dice desde el panel de averías se contesta en la pantalla de DAN
   document.querySelectorAll(".quick").forEach((q) => q.remove());
   busy = true;
@@ -1343,6 +1563,7 @@ async function send(text) {
       if (ac.tipo === "borrador_correo") divR.insertBefore(tarjetaBorrador(ac.borrador), divR.querySelector(".replay"));
       if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
       if (ac.whatsapp && ac.abrir && store.conduccion) pendienteWhatsApp = ac.whatsapp;
+      if (ac.tipo === "fichar") hacerFichaje(ac.que, "voz").then((r) => { addMessage("assistant", "⏱️ " + r.texto); refrescarFichBadge(); }).catch((e) => addMessage("assistant", "⚠️ " + e.message, { error: true }));
     }
     if (store.conduccion) $("condTexto").textContent = plainForSpeech(data.text).slice(0, 400);
     if ((data.acciones || []).length) cargarAverias();
@@ -1982,6 +2203,11 @@ async function start() {
     if (store.conduccion) arrancarConduccion(true);
     $("btnStats").classList.toggle("hidden", !s.admin);
     $("btnCarolina").classList.toggle("hidden", !s.carolina);
+    fichRol = { ficha: !!s.ficha, oficina: !!s.fichajes_oficina };
+    $("btnFichaje").classList.toggle("hidden", !fichRol.ficha && !fichRol.oficina);
+    refrescarFichBadge();
+    const qf = new URLSearchParams(location.search).get("fichar");
+    if (qf && fichRol.ficha) { window.history.replaceState(null, "", "/"); abrirFichajes({ fichar: qf === "salida" ? "salida" : "entrada" }); }
     badgeCarolina();
   } catch {}
 }

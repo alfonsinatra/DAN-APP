@@ -57,6 +57,9 @@ binding = "DAN_KV"
 #   MS_TENANT          -> id del directorio (inquilino) de dotics.es
 #   CORREO_BUZONES     -> (opcional, variable) buzones compartidos que también se leen, ej. adm@dotics.es
 #   CAROLINA_EQUIPO    -> (opcional, variable) quién gestiona los avisos de Carolina. Por defecto: Julián, Mireya, Cristina
+#   Fichajes (todas opcionales): FICHAJE_EXENTOS (por defecto "Sandra, Alfonso"), FICHAJE_OFICINA (por defecto "Sandra"),
+#     FICHAJE_ENTRADA "08:00", FICHAJE_SALIDA "16:00", FICHAJE_DIAS "L-V", FICHAJE_HORAS_DIA "8", FICHAJE_FESTIVOS "2026-12-25, 2027-01-01",
+#     FICHAJE_EMAIL (informe del mes, por defecto s.alvira@dotics.es), FICHAJE_EMPRESA (DOTICS)
 #   CORREO_SISTEMA     -> (opcional, variable) buzón desde el que DAN manda presupuestos, partes y avisos (ej. adm@dotics.es) usando el correo de Microsoft conectado; si falla, Resend
 
 # Registros de errores visibles en Cloudflare (Workers > dan-app > Logs)

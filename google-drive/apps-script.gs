@@ -18,7 +18,7 @@
  */
 const CLAVE = 'CAMBIA-ESTO-POR-TU-CLAVE-SECRETA';
 const CARPETA_RAIZ = 'DAN';
-const CARPETAS = { parte: 'Partes de trabajo', presupuesto: 'Presupuestos' };
+const CARPETAS = { parte: 'Partes de trabajo', presupuesto: 'Presupuestos', fichaje: 'Fichajes' };
 const CARPETA_MANUALES = 'Manuales';
 const CARPETA_COPIAS = 'Copias de seguridad';
 const COPIAS_A_GUARDAR = 12;
@@ -40,6 +40,7 @@ function doPost(e) {
     const raiz = carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ);
     let destino = carpeta(raiz, sub);
     if (d.empresa) destino = carpeta(destino, d.empresa);   // DOTICS / NANS
+    for (const s of (d.subcarpetas || [])) destino = carpeta(destino, String(s));   // Fichajes: año / mes
     const nombre = String(d.nombre || 'documento.pdf').replace(/[\\/:*?"<>|]/g, '-');
     const blob = Utilities.newBlob(Utilities.base64Decode(d.pdf), 'application/pdf', nombre);
     const f = destino.createFile(blob);

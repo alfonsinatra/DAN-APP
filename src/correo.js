@@ -262,7 +262,9 @@ async function graphPost(env, user, cuenta, path, body) {
 // Misma forma que el cuerpo de Resend: { from, to, subject, html, attachments: [{ filename, content(base64) }] }.
 // Devuelve algo parecido a una respuesta de fetch ({ ok, status, text() }).
 export async function enviarEmail(env, m) {
-  if (env.CORREO_SISTEMA && correoConfigurado(env)) {
+  // microsoft: true -> usa el correo de Microsoft conectado aunque no esté CORREO_SISTEMA (envíos internos autorizados)
+  const { microsoft, ...resto } = m; m = resto;
+  if ((env.CORREO_SISTEMA || microsoft) && correoConfigurado(env)) {
     try {
       const s = await cuentaSistema(env);
       if (!s) throw new Error("no hay correo de Microsoft conectado");

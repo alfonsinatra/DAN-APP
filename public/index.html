@@ -31,6 +31,7 @@
     <div class="top-actions">
       <button id="btnAverias" class="icon-btn hidden" title="Averías pendientes" aria-label="Averías pendientes">🔧<span id="averiasBadge" class="badge hidden"></span></button>
       <button id="btnCarolina" class="icon-btn hidden" title="Avisos de Carolina" aria-label="Avisos de Carolina">📞<span id="carolinaBadge" class="badge hidden"></span></button>
+      <button id="btnFichaje" class="icon-btn hidden" title="Fichajes" aria-label="Fichajes">⏱️<span id="fichajeBadge" class="badge hidden"></span></button>
       <button id="btnStats" class="icon-btn hidden" title="Funciones de CEO" aria-label="Funciones de CEO" aria-haspopup="menu">👑</button>
       <button id="btnConduccion" class="icon-btn" title="Modo conducción (manos libres)" aria-label="Modo conducción">🚐</button>
       <button id="btnVoice" class="icon-btn" title="Voz activada" aria-label="Voz">🔊</button>
@@ -124,6 +125,15 @@
     </div>
     <div id="leadsMsg" class="stats-msg"></div>
     <div id="leadsBody" class="stats-body"></div>
+  </section>
+  <section id="fichajePanel" class="stats-panel hidden" aria-label="Fichajes">
+    <div class="stats-head">
+      <b>⏱️ Fichajes</b>
+      <button id="fichajeClose" class="icon-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="fichTabs" class="fich-tabs hidden"></div>
+    <div id="fichMsg" class="stats-msg"></div>
+    <div id="fichBody" class="stats-body"></div>
   </section>
   <section id="statsPanel" class="stats-panel hidden" aria-label="Estadísticas">
     <div class="stats-head">
