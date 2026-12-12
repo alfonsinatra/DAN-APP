@@ -34,7 +34,7 @@ export function quienesFichan(env) {
 export const ficha = (env, user) => quienesFichan(env).some((n) => norm(n) === norm(user));
 export const esOficina = (env, user) => lista(env.FICHAJE_OFICINA, "Sandra").map(norm).includes(norm(user));
 export const gestionaFichajes = (env, user) => esOficina(env, user) || esAdmin(env, user);
-function nombreReal(env, n) { return tecnicos(env).find((t) => norm(t) === norm(n)) || null; }
+export function nombreReal(env, n) { return tecnicos(env).find((t) => norm(t) === norm(n)) || null; }
 
 // ---------- Horario ----------
 function hm(s, def) { const m = String(s || def).match(/(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : hm(def, "08:00"); }
@@ -63,7 +63,7 @@ export function fechaHoraMadrid(fecha, hora) {
   for (let i = 0; i < 2; i++) { const m = madrid(new Date(t)); const dif = (h * 60 + mi) - m.min + (m.fecha === fecha ? 0 : (m.fecha < fecha ? 1440 : -1440)); t += dif * 60000; }
   return new Date(t);
 }
-const esLaborable = (env, fecha) => { const h = horario(env); const dia = madrid(fechaHoraMadrid(fecha, "12:00")).dia; return h.dias.includes(dia) && !h.festivos.includes(fecha); };
+export const esLaborable = (env, fecha) => { const h = horario(env); const dia = madrid(fechaHoraMadrid(fecha, "12:00")).dia; return h.dias.includes(dia) && !h.festivos.includes(fecha); };
 
 // ---------- Almacén con huella encadenada ----------
 const clave = (mes, user) => `fich:${mes}:${norm(user)}`;

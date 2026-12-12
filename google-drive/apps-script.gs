@@ -18,7 +18,7 @@
  */
 const CLAVE = 'CAMBIA-ESTO-POR-TU-CLAVE-SECRETA';
 const CARPETA_RAIZ = 'DAN';
-const CARPETAS = { parte: 'Partes de trabajo', presupuesto: 'Presupuestos', fichaje: 'Fichajes' };
+const CARPETAS = { parte: 'Partes de trabajo', presupuesto: 'Presupuestos', fichaje: 'Fichajes', rrhh: 'RRHH' };
 const CARPETA_MANUALES = 'Manuales';
 const CARPETA_COPIAS = 'Copias de seguridad';
 const COPIAS_A_GUARDAR = 12;
@@ -42,7 +42,7 @@ function doPost(e) {
     if (d.empresa) destino = carpeta(destino, d.empresa);   // DOTICS / NANS
     for (const s of (d.subcarpetas || [])) destino = carpeta(destino, String(s));   // Fichajes: año / mes
     const nombre = String(d.nombre || 'documento.pdf').replace(/[\\/:*?"<>|]/g, '-');
-    const blob = Utilities.newBlob(Utilities.base64Decode(d.pdf), 'application/pdf', nombre);
+    const blob = Utilities.newBlob(Utilities.base64Decode(d.pdf), d.mime || 'application/pdf', nombre);
     const f = destino.createFile(blob);
     return out({ ok: true, url: f.getUrl() });
   } catch (err) {

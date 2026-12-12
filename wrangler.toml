@@ -60,6 +60,7 @@ binding = "DAN_KV"
 #   Fichajes (todas opcionales): FICHAJE_EXENTOS (por defecto "Sandra, Alfonso"), FICHAJE_OFICINA (por defecto "Sandra"),
 #     FICHAJE_ENTRADA "08:00", FICHAJE_SALIDA "16:00", FICHAJE_DIAS "L-V", FICHAJE_HORAS_DIA "8", FICHAJE_FESTIVOS "2026-12-25, 2027-01-01",
 #     FICHAJE_EMAIL (informe del mes, por defecto s.alvira@dotics.es), FICHAJE_EMPRESA (DOTICS)
+#   Vacaciones: VACACIONES_DIAS (por defecto 22), RRHH_EMAIL (por defecto FICHAJE_EMAIL o s.alvira@dotics.es). Días por persona y tipos de permiso se cambian en DAN (👤 → RR. HH. → Ajustes).
 #   CORREO_SISTEMA     -> (opcional, variable) buzón desde el que DAN manda presupuestos, partes y avisos (ej. adm@dotics.es) usando el correo de Microsoft conectado; si falla, Resend
 
 # Registros de errores visibles en Cloudflare (Workers > dan-app > Logs)

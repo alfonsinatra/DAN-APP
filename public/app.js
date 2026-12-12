@@ -1142,12 +1142,11 @@ async function hacerFichaje(tipo, origen = "app") {
 function abrirFichajes(opts = {}) {
   $("fichajePanel").classList.remove("hidden");
   $("fichMsg").textContent = "";
-  if (opts.fichar) fichVista = "mio";
+  if (opts.fichar || opts.mio) fichVista = "mio";
   else if (fichRol.oficina && !opts.mio) fichVista = fichVista === "mio" && !fichRol.ficha ? "hoy" : fichVista;
   pintarTabsFich();
   cargarFich(opts);
 }
-$("btnFichaje").onclick = () => abrirFichajes();
 $("fichajeClose").onclick = () => $("fichajePanel").classList.add("hidden");
 function pintarTabsFich() {
   const tabs = [];
@@ -1326,10 +1325,7 @@ function panelFirmaFich(user, mes) {
     } catch (e) { $("fichMsg").textContent = "⚠️ " + e.message; $("ffOk").disabled = false; $("ffOk").textContent = "✍️ Firmar y guardar"; }
   };
 }
-async function refrescarFichBadge() {
-  if (!fichRol.ficha) return;
-  try { const d = await api("/api/fichaje/mio", {}); const pend = d.hoy && !d.hoy.ausencia && !d.hoy.entrada; $("fichajeBadge").textContent = "!"; $("fichajeBadge").classList.toggle("hidden", !pend); } catch {}
-}
+function refrescarFichBadge() { refrescarPortal(); }
 // «DAN, ficho entrada» se ficha directamente, sin pasar por la IA
 const FICHAR_RE = /^(?:oye\s+)?(?:dan[,\s]+)?(?:ficho|fichar|f[ií]chame|ficha(?:r)?me|quiero fichar|voy a fichar)\s+(?:la\s+|mi\s+)?(entrada|salida)\b/i;
 async function ficharPorVoz(tipo) {
@@ -1337,9 +1333,189 @@ async function ficharPorVoz(tipo) {
   catch (e) { addMessage("assistant", "⚠️ " + e.message, { error: true }); speak(e.message); }
 }
 
+// ---------------- Portal del empleado (contenedor de secciones) ----------------
+// Cada sección es una tarjeta del portal que abre su propio panel. Para añadir una nueva, se añade a SECCIONES_PORTAL.
+const SECCIONES_PORTAL = [
+  { id: "fichajes", ico: "⏱️", tit: "Mis fichajes", txt: "Fichar, ver mis horas y mi registro mensual (PDF)", ver: () => fichRol.ficha, abrir: () => abrirFichajes({ mio: true }) },
+  { id: "vacaciones", ico: "🏖️", tit: "Vacaciones y permisos", txt: "Mis días, pedir vacaciones u horas, enviar justificantes y bajas", ver: () => true, abrir: () => abrirRRHH("mio") },
+  { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => fichRol.oficina, abrir: () => abrirRRHH("pendientes") },
+  { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => fichRol.oficina, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
+];
+let portalAvisos = {};
+function abrirPortal() {
+  ["fichajePanel", "rrhhPanel"].forEach((id) => $(id).classList.add("hidden"));
+  $("portalPanel").classList.remove("hidden");
+  $("portalBody").innerHTML = `<div class="portal-hola">Hola, ${escF(store.name)}.</div><div class="portal-grid">${SECCIONES_PORTAL.filter((s) => s.ver()).map((s) => `<button class="portal-tile" data-s="${s.id}"><span class="portal-ico">${s.ico}</span><b>${escF(s.tit)}</b><span>${escF(s.txt)}</span>${portalAvisos[s.id] ? `<i class="badge">${escF(portalAvisos[s.id])}</i>` : ""}</button>`).join("")}</div>`;
+  $("portalBody").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { $("portalPanel").classList.add("hidden"); SECCIONES_PORTAL.find((s) => s.id === b.dataset.s).abrir(); }));
+}
+$("btnPortal").onclick = abrirPortal;
+$("portalClose").onclick = () => $("portalPanel").classList.add("hidden");
+document.querySelectorAll(".portal-volver").forEach((b) => (b.onclick = () => abrirPortal()));
+function pintarBadgePortal() {
+  const n = Object.values(portalAvisos).reduce((a, v) => a + (typeof v === "number" ? v : v ? 1 : 0), 0);
+  $("portalBadge").textContent = n > 9 ? "9+" : String(n);
+  $("portalBadge").classList.toggle("hidden", !n);
+}
+
+// ---------------- Vacaciones, permisos y ausencias ----------------
+let rrhhVista = "mio", rrhhTipos = [];
+function abrirRRHH(vista) {
+  if (vista) rrhhVista = vista;
+  $("rrhhPanel").classList.remove("hidden"); $("rrhhMsg").textContent = "";
+  pintarTabsRRHH(); cargarRRHH();
+}
+$("rrhhClose").onclick = () => $("rrhhPanel").classList.add("hidden");
+function pintarTabsRRHH() {
+  const tabs = [["mio", "Lo mío"]];
+  if (fichRol.oficina) tabs.push(["pendientes", "Pendientes"], ["equipo", "Equipo"], ["ajustes", "Ajustes"]);
+  $("rrhhTabs").classList.toggle("hidden", tabs.length < 2);
+  if (!tabs.some((t) => t[0] === rrhhVista)) rrhhVista = "mio";
+  $("rrhhTabs").innerHTML = tabs.map(([k, t]) => `<button class="btn stats-tab ${k === rrhhVista ? "active" : ""}" data-k="${k}">${t}</button>`).join("");
+  $("rrhhTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { rrhhVista = b.dataset.k; pintarTabsRRHH(); cargarRRHH(); }));
+}
+async function cargarRRHH() {
+  $("rrhhBody").innerHTML = "Cargando…";
+  try {
+    if (rrhhVista === "mio") pintarRRHHMio(await api("/api/rrhh/mio", {}));
+    else if (rrhhVista === "pendientes") pintarPendientes(await api("/api/rrhh/pendientes", {}));
+    else if (rrhhVista === "equipo") pintarEquipo(await api("/api/rrhh/equipo", { mes: $("rrhhMes")?.value || mesActual() }));
+    else pintarAjustes(await api("/api/rrhh/ajustes", { anio: $("rrhhAnio")?.value }));
+  } catch (e) { $("rrhhBody").innerHTML = `<div class="stat-line">⚠️ ${escF(e.message)}</div>`; }
+}
+const ESTADO_RRHH = { pendiente: "⏳ pendiente", aprobada: "✅ aceptada", denegada: "❌ denegada", cancelada: "cancelada", comunicada: "📨 comunicada" };
+const unidadTxt = (t, n) => `${hNum(n)} ${t.unidad === "horas" ? "h" : n === 1 ? "día" : "días"}`;
+function solTexto(s) { return s.horas ? `${s.tipo_nombre}: ${hNum(s.horas)} h el ${s.fecha.split("-").reverse().join("/")}` : `${s.tipo_nombre}: ${s.desde.split("-").reverse().join("/")}${s.hasta !== s.desde ? " – " + s.hasta.split("-").reverse().join("/") : ""} · ${s.dias} día${s.dias === 1 ? "" : "s"}`; }
+function justifHtml(s) {
+  return (s.justificantes || []).map((j) => j.drive ? `<a class="fich-chip" href="${escF(j.drive)}" target="_blank" rel="noopener">📎 ${escF(j.nombre)}</a>` : j.doc && fichRol.oficina ? `<button class="fich-chip rr-doc" data-doc="${escF(j.doc)}">📎 ${escF(j.nombre)}</button>` : `<span class="fich-chip">📎 ${escF(j.nombre)}</span>`).join("");
+}
+// Foto o PDF -> base64 (las fotos grandes se reducen para que pesen menos)
+async function leerArchivoRRHH(file) {
+  if (!file) return null;
+  if (file.type === "application/pdf") {
+    if (file.size > 6.5e6) throw new Error("El PDF es demasiado grande (máximo unos 6 MB).");
+    const buf = new Uint8Array(await file.arrayBuffer()); let bin = ""; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return { nombre: file.name || "justificante.pdf", tipo: "application/pdf", b64: btoa(bin) };
+  }
+  if (!/^image\//.test(file.type)) throw new Error("Solo foto o PDF.");
+  const img = await createImageBitmap(file).catch(() => null);
+  if (!img) throw new Error("No he podido leer la foto.");
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return { nombre: (file.name || "foto").replace(/\.[^.]+$/, "") + ".jpg", tipo: "image/jpeg", b64: c.toDataURL("image/jpeg", 0.85).split(",")[1] };
+}
+function pintarRRHHMio(d) {
+  rrhhTipos = d.tipos;
+  const sal = (s) => s ? `<h4>Mis días ${escF(s.anio)}</h4><div class="rr-saldos">${s.tipos.filter((t) => t.cupo != null || t.aprobados || t.pendientes).map((t) => `<div class="stat"><div class="stat-n">${t.cupo != null ? hNum(t.disponibles) : hNum(t.aprobados)}</div><div class="stat-t">${escF(t.nombre)}<br>${t.cupo != null ? `de ${hNum(t.cupo)}${t.arrastre ? ` (incl. ${hNum(t.arrastre)} del año pasado)` : ""} · ${hNum(t.disfrutados)} disfrutados` : `${t.unidad === "horas" ? "horas" : "días"} usados`}${t.pendientes ? ` · ${hNum(t.pendientes)} pendientes` : ""}</div></div>`).join("")}</div>` : "";
+  const hoy = fechaHoy();
+  $("rrhhBody").innerHTML = `${sal(d.saldo)}${sal(d.saldo_siguiente)}
+    <button class="btn primary fich-grande" id="rrPedirBtn">＋ PEDIR DÍAS, HORAS O COMUNICAR UNA BAJA</button>
+    <div id="rrForm" class="fich-form hidden">
+      <select id="rrTipo">${d.tipos.map((t) => `<option value="${escF(t.id)}">${escF(t.nombre)}</option>`).join("")}</select>
+      <div class="av-acc rr-dias"><label>Desde <input type="date" id="rrDesde" value="${hoy}"></label><label>Hasta <input type="date" id="rrHasta" value="${hoy}"></label></div>
+      <div class="av-acc rr-horas hidden"><label>Día <input type="date" id="rrFecha" value="${hoy}"></label><label>Horas <input type="number" id="rrNh" min="0.25" max="12" step="0.25" value="2"></label></div>
+      <input id="rrNota" placeholder="Nota para Sandra (opcional)" maxlength="500">
+      <label class="rr-adj">📎 Justificante (foto o PDF, opcional) <input type="file" id="rrFile" accept="image/*,application/pdf"></label>
+      <div class="av-acc"><button class="btn primary" id="rrEnviar">Enviar a Sandra</button><button class="btn" id="rrNo">Cancelar</button></div>
+      <div class="fich-nota">También se lo puedes decir a DAN: «quiero el 23 y 24 de diciembre libres».</div>
+    </div>
+    <h4>Mis peticiones</h4>
+    ${d.solicitudes.map((s) => `<div class="fich-dia"><div class="fich-dia-h"><b>${escF(solTexto(s))}</b><span>${ESTADO_RRHH[s.estado] || escF(s.estado)}</span></div>
+      ${s.nota ? `<div class="fich-mot">${escF(s.nota)}</div>` : ""}${s.comentario ? `<div class="fich-mot">💬 ${escF(s.resuelta_por)}: ${escF(s.comentario)}</div>` : ""}
+      <div class="fich-fila-c">${justifHtml(s)}<label class="btn fich-mini rr-adj">📎 Añadir justificante<input type="file" accept="image/*,application/pdf" data-adj="${escF(s.id)}" data-anio="${escF(s.anio)}"></label>
+      ${s.estado === "pendiente" ? `<button class="btn fich-mini" data-can="${escF(s.id)}" data-anio="${escF(s.anio)}">Cancelar</button>` : ""}</div></div>`).join("") || `<div class="stat-line">Todavía no has pedido nada.</div>`}`;
+  const tipo = () => d.tipos.find((t) => t.id === $("rrTipo").value);
+  const ajusta = () => { const h = tipo()?.unidad === "horas"; document.querySelector(".rr-dias").classList.toggle("hidden", h); document.querySelector(".rr-horas").classList.toggle("hidden", !h); };
+  $("rrTipo").onchange = ajusta; ajusta();
+  $("rrDesde").onchange = () => { if ($("rrHasta").value < $("rrDesde").value) $("rrHasta").value = $("rrDesde").value; };
+  $("rrPedirBtn").onclick = () => { $("rrForm").classList.remove("hidden"); $("rrPedirBtn").classList.add("hidden"); };
+  $("rrNo").onclick = () => { $("rrForm").classList.add("hidden"); $("rrPedirBtn").classList.remove("hidden"); };
+  $("rrEnviar").onclick = async () => {
+    const b = $("rrEnviar"); b.disabled = true; b.textContent = "Enviando…";
+    try {
+      const justificante = await leerArchivoRRHH($("rrFile").files[0]);
+      const r = await api("/api/rrhh/pedir", { tipo: $("rrTipo").value, desde: $("rrDesde").value, hasta: $("rrHasta").value, fecha: $("rrFecha").value, horas: $("rrNh").value, nota: $("rrNota").value, justificante });
+      $("rrhhMsg").textContent = "✅ " + r.texto; cargarRRHH();
+    } catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; b.disabled = false; b.textContent = "Enviar a Sandra"; }
+  };
+  $("rrhhBody").querySelectorAll("[data-adj]").forEach((inp) => (inp.onchange = async () => {
+    try { const j = await leerArchivoRRHH(inp.files[0]); $("rrhhMsg").textContent = "Enviando justificante…"; const r = await api("/api/rrhh/justificante", { id: inp.dataset.adj, anio: inp.dataset.anio, ...j }); $("rrhhMsg").textContent = "✅ " + r.texto; cargarRRHH(); }
+    catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; }
+  }));
+  $("rrhhBody").querySelectorAll("[data-can]").forEach((b) => (b.onclick = async () => {
+    try { const r = await api("/api/rrhh/cancelar", { id: b.dataset.can, anio: b.dataset.anio }); $("rrhhMsg").textContent = "✅ " + r.texto; cargarRRHH(); } catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; }
+  }));
+}
+async function abrirDocRRHH(b) {
+  try {
+    const r = await fetch(`/api/rrhh/doc?doc=${encodeURIComponent(b.dataset.doc)}`, { headers: { Authorization: "Bearer " + store.token } });
+    if (!r.ok) throw new Error("No encontrado");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.target = "_blank"; a.className = "fich-chip"; a.textContent = b.textContent; b.replaceWith(a); a.click();
+  } catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; }
+}
+function pintarPendientes(lista) {
+  portalAvisos.rrhh = lista.length; pintarBadgePortal();
+  $("rrhhBody").innerHTML = lista.map((s) => `<div class="fich-fila"><div class="fich-fila-h"><b>${escF(s.user)}</b><span>${escF(new Date(s.creada).toLocaleDateString("es-ES"))}</span></div>
+      <div class="rr-que">${escF(solTexto(s))}</div>
+      ${s.nota ? `<div class="fich-mot">${escF(s.nota)}</div>` : ""}
+      ${s.saldo && s.saldo.cupo != null ? `<div class="fich-mot">Le quedan ${hNum(s.saldo.disponibles)} de ${hNum(s.saldo.cupo)} (${escF(s.saldo.nombre.toLowerCase())})</div>` : ""}
+      ${s.solapes.length ? `<div class="fich-alerta">Coincide con: ${s.solapes.map(escF).join(", ")}</div>` : ""}
+      <div class="fich-fila-c">${justifHtml(s)}</div>
+      <input class="rr-com" placeholder="Comentario (opcional)" maxlength="500">
+      <div class="av-acc"><button class="btn primary" data-ok="${escF(s.id)}" data-anio="${escF(s.anio)}">✅ Aceptar</button><button class="btn" data-ko="${escF(s.id)}" data-anio="${escF(s.anio)}">❌ Denegar</button></div></div>`).join("") || `<div class="stat-line">No hay peticiones pendientes. 👍</div>`;
+  $("rrhhBody").querySelectorAll(".rr-doc").forEach((b) => (b.onclick = () => abrirDocRRHH(b)));
+  $("rrhhBody").querySelectorAll("[data-ok],[data-ko]").forEach((b) => (b.onclick = async () => {
+    const aprobar = !!b.dataset.ok;
+    try { const r = await api("/api/rrhh/resolver", { id: b.dataset.ok || b.dataset.ko, anio: b.dataset.anio, aprobar, comentario: b.closest(".fich-fila").querySelector(".rr-com").value }); $("rrhhMsg").textContent = "✅ " + r.texto; cargarRRHH(); }
+    catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; }
+  }));
+}
+function pintarEquipo(d) {
+  $("rrhhBody").innerHTML = `<div class="av-acc"><input type="month" id="rrhhMes" value="${escF(d.mes)}"></div>
+    <h4>Vacaciones ${escF(d.mes.slice(0, 4))}</h4>
+    <div class="fich-tabla"><div class="fich-tr rr-tr fich-th"><span>Persona</span><span>Le tocan</span><span>Aceptadas</span><span>Pendientes</span><span>Quedan</span></div>
+    ${d.saldos.map((s) => `<div class="fich-tr rr-tr"><span><b>${escF(s.user)}</b></span><span>${hNum(s.cupo)}</span><span>${hNum(s.aprobados)}</span><span>${hNum(s.pendientes)}</span><span>${hNum(s.disponibles)}</span></div>`).join("")}</div>
+    <h4>Quién falta en ${escF(nomMes(d.mes))}</h4>
+    ${d.dias.map((x) => `<div class="fich-dia ${x.solape ? "rr-solape" : ""}"><div class="fich-dia-h"><b>${escF(new Date(x.fecha + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" }))}</b>${x.solape ? "<span>⚠️ coinciden</span>" : ""}</div>
+      ${x.quien.map((q) => `<span class="fich-chip">${escF(q.user)} · ${escF(q.tipo)}${q.horas ? ` ${hNum(q.horas)} h` : ""}${q.estado === "pendiente" ? " (pendiente)" : ""}</span>`).join("")}</div>`).join("") || `<div class="stat-line">Nadie falta este mes.</div>`}`;
+  $("rrhhMes").onchange = () => cargarRRHH();
+}
+function pintarAjustes(d) {
+  $("rrhhBody").innerHTML = `<div class="av-acc"><label>Año <input type="number" id="rrhhAnio" value="${escF(d.anio)}" min="2024" max="2035"></label></div>
+    <h4>Días de vacaciones por persona</h4>
+    <div class="fich-tabla"><div class="fich-tr rr-tr3 fich-th"><span>Persona</span><span>Días del año</span><span>Arrastre año anterior</span></div>
+    ${d.personas.map((p) => `<div class="fich-tr rr-tr3"><span><b>${escF(p.user)}</b></span><input type="number" step="0.5" min="0" data-vac="${escF(p.user)}" value="${escF(p.vacaciones)}"><input type="number" step="0.5" min="0" data-arr="${escF(p.user)}" value="${escF(p.arrastre)}"></div>`).join("")}</div>
+    <h4>Tipos de permiso</h4>
+    <div id="rrTiposEd">${d.tipos.map((t) => filaTipo(t)).join("")}</div>
+    <button class="btn fich-mini" id="rrTipoMas">＋ Añadir tipo</button>
+    <div class="fich-nota">Cupo vacío = sin límite (se registra y ya está). Las vacaciones usan los días de cada persona.</div>
+    <button class="btn primary fich-grande" id="rrGuardar">Guardar ajustes</button>`;
+  $("rrhhAnio").onchange = () => cargarRRHH();
+  $("rrTipoMas").onclick = () => $("rrTiposEd").insertAdjacentHTML("beforeend", filaTipo({ id: "", nombre: "", unidad: "dias", cupo: null, clase: "permiso" }));
+  $("rrTiposEd").onclick = (e) => { if (e.target.classList.contains("rr-quitar")) e.target.closest(".rr-tipo").remove(); };
+  $("rrGuardar").onclick = async () => {
+    const personas = {};
+    document.querySelectorAll("[data-vac]").forEach((i) => (personas[i.dataset.vac] = { vacaciones: i.value, arrastre: document.querySelector(`[data-arr="${CSS.escape(i.dataset.vac)}"]`).value }));
+    const tipos = [...document.querySelectorAll(".rr-tipo")].map((f) => ({ id: f.dataset.id, nombre: f.querySelector(".rt-nom").value.trim(), unidad: f.querySelector(".rt-uni").value, cupo: f.dataset.id === "vacaciones" ? "persona" : f.querySelector(".rt-cupo").value, clase: f.dataset.clase, justificante: f.dataset.just === "1" }));
+    try { await api("/api/rrhh/ajustes", { guardar: true, anio: $("rrhhAnio").value, personas, tipos }); $("rrhhMsg").textContent = "✅ Ajustes guardados."; cargarRRHH(); } catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; }
+  };
+}
+function filaTipo(t) {
+  const vac = t.id === "vacaciones";
+  return `<div class="rr-tipo av-acc" data-id="${escF(t.id)}" data-clase="${escF(t.clase || "permiso")}" data-just="${t.justificante ? 1 : 0}"><input class="rt-nom" value="${escF(t.nombre)}" placeholder="Nombre"><select class="rt-uni"><option value="dias" ${t.unidad !== "horas" ? "selected" : ""}>días</option><option value="horas" ${t.unidad === "horas" ? "selected" : ""}>horas</option></select>
+    ${vac ? `<span class="fich-nota">por persona</span>` : `<input class="rt-cupo" type="number" min="0" step="0.5" placeholder="sin límite" value="${t.cupo == null ? "" : escF(t.cupo)}"><button class="btn fich-mini rr-quitar">✕</button>`}</div>`;
+}
+async function refrescarPortal() {
+  try {
+    if (fichRol.oficina) portalAvisos.rrhh = (await api("/api/rrhh/pendientes", {})).length;
+    if (fichRol.ficha) { const d = await api("/api/fichaje/mio", {}); portalAvisos.fichajes = d.hoy && !d.hoy.ausencia && !d.hoy.entrada && new Date().getDay() % 6 ? "!" : 0; }
+  } catch {}
+  pintarBadgePortal();
+}
+
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
-  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel"].map((id) => document.getElementById(id)).filter(Boolean);
   const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
   const obsP = new MutationObserver(mirar);
   paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));
@@ -1563,6 +1739,7 @@ async function send(text) {
       if (ac.tipo === "borrador_correo") divR.insertBefore(tarjetaBorrador(ac.borrador), divR.querySelector(".replay"));
       if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
       if (ac.whatsapp && ac.abrir && store.conduccion) pendienteWhatsApp = ac.whatsapp;
+      if (ac.tipo === "rrhh") refrescarPortal();
       if (ac.tipo === "fichar") hacerFichaje(ac.que, "voz").then((r) => { addMessage("assistant", "⏱️ " + r.texto); refrescarFichBadge(); }).catch((e) => addMessage("assistant", "⚠️ " + e.message, { error: true }));
     }
     if (store.conduccion) $("condTexto").textContent = plainForSpeech(data.text).slice(0, 400);
@@ -2204,8 +2381,10 @@ async function start() {
     $("btnStats").classList.toggle("hidden", !s.admin);
     $("btnCarolina").classList.toggle("hidden", !s.carolina);
     fichRol = { ficha: !!s.ficha, oficina: !!s.fichajes_oficina };
-    $("btnFichaje").classList.toggle("hidden", !fichRol.ficha && !fichRol.oficina);
-    refrescarFichBadge();
+    $("btnPortal").classList.remove("hidden");
+    refrescarPortal();
+    const qr = new URLSearchParams(location.search).get("rrhh");
+    if (qr) { window.history.replaceState(null, "", "/"); abrirRRHH(qr === "pendientes" && fichRol.oficina ? "pendientes" : "mio"); }
     const qf = new URLSearchParams(location.search).get("fichar");
     if (qf && fichRol.ficha) { window.history.replaceState(null, "", "/"); abrirFichajes({ fichar: qf === "salida" ? "salida" : "entrada" }); }
     badgeCarolina();

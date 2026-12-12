@@ -23,6 +23,7 @@ import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, importarHist
 import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo, enviarBorrador, descartarBorrador } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
+import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH } from "./rrhh.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -102,7 +103,7 @@ export default {
         const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
         if (admin) avisos.push(...(await avisosCorreo(env, user).catch(() => [])));
         if (esEquipoCarolina(env, user)) avisos.push(...(await avisosLeads(env).catch(() => [])));
-        if (gestionaFichajes(env, user)) avisos.push(...(await avisosFichaje(env).catch(() => [])));
+        if (gestionaFichajes(env, user)) avisos.push(...(await avisosFichaje(env).catch(() => [])), ...(await avisosRRHH(env).catch(() => [])));
         return json({ ...ag, recordatorios, avisos });
       }
       if (url.pathname === "/api/averias") {
@@ -176,6 +177,28 @@ export default {
         if (url.pathname === "/api/fichaje/corregir") return res(await corregirFichaje(env, user, b));
         if (url.pathname === "/api/fichaje/ausencia") return res(await ausenciaFichaje(env, user, b));
         if (url.pathname === "/api/fichaje/enviar-informe") return json(await informeMensual(env, { mes: /^\d{4}-\d{2}$/.test(b.mes || "") ? b.mes : undefined, forzar: true }));
+        return json({ error: "Ruta no encontrada" }, 404);
+      }
+      // Vacaciones, permisos y ausencias
+      if (url.pathname.startsWith("/api/rrhh/")) {
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        const b = url.pathname === "/api/rrhh/doc" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
+        const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+        if (url.pathname === "/api/rrhh/mio") return json(await misRRHH(env, user));
+        if (url.pathname === "/api/rrhh/pedir") return res(await pedirRRHH(env, user, b));
+        if (url.pathname === "/api/rrhh/justificante") return res(await anadirJustificante(env, user, b));
+        if (url.pathname === "/api/rrhh/cancelar") return res(await cancelarRRHH(env, user, b));
+        if (url.pathname === "/api/rrhh/ajustes") return res(await ajustesRRHH(env, user, b));
+        if (!gestionaFichajes(env, user)) return json({ error: "Solo para Sandra (RR. HH.)" }, 403);
+        if (url.pathname === "/api/rrhh/pendientes") return json(await pendientesRRHH(env));
+        if (url.pathname === "/api/rrhh/resolver") return res(await resolverRRHH(env, user, b));
+        if (url.pathname === "/api/rrhh/equipo") return json(await equipoRRHH(env, b.mes));
+        if (url.pathname === "/api/rrhh/saldo") return json(await saldoRRHH(env, b.user, b.anio));
+        if (url.pathname === "/api/rrhh/doc") {
+          const d = await leerDocRRHH(env, user, String(b.doc || ""));
+          if (!d) return json({ error: "No encontrado" }, 404);
+          return new Response(Uint8Array.from(atob(d.b64), (c) => c.charCodeAt(0)), { headers: { "Content-Type": d.tipo, "Content-Disposition": `inline; filename="${encodeURIComponent(d.nombre)}"`, "Cache-Control": "no-store" } });
+        }
         return json({ error: "Ruta no encontrada" }, 404);
       }
       if (url.pathname === "/api/push/clave") return json({ clave: env.DAN_KV ? await clavePublica(env) : "" });
@@ -356,6 +379,7 @@ async function chat(request, env, user, ctx) {
         TOOL_HISTORIAL,
         TOOL_MANUAL,
         ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
+        ...(env.DAN_KV ? [TOOL_RRHH] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
         ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
@@ -419,6 +443,12 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_RRHH.name) {
+        const out = await rrhhTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        if (!out.error && block.input?.accion === "pedir") acciones.push({ tipo: "rrhh" });
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name === TOOL_FICHAJE.name) {
