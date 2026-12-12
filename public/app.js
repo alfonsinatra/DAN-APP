@@ -1318,7 +1318,7 @@ function panelFirmaFich(user, mes) {
     $("ffOk").disabled = true; $("ffOk").textContent = "Guardando…";
     try {
       const out = await api("/api/fichaje/firmar", { user, mes, firma: cv.toDataURL("image/png") });
-      $("fichMsg").textContent = `✅ Registro firmado${out.drive ? " y guardado en Drive (DAN → Fichajes)" : ""}.`;
+      $("fichMsg").textContent = out.enviado ? `✅ Registro firmado y enviado a Sandra (${out.to}).` : "✅ Registro firmado. ⚠️ No se ha podido enviar por correo: descárgalo y pásaselo a Sandra.";
       const bytes = Uint8Array.from(atob(out.pdf), (c) => c.charCodeAt(0));
       const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); a.target = "_blank"; a.download = `Registro-jornada-${mes}-${user}-firmado.pdf`; a.className = "btn"; a.textContent = "📄 Abrir el PDF firmado";
       body.innerHTML = ""; body.appendChild(a);

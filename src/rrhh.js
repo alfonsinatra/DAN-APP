@@ -3,14 +3,13 @@
 // - Pide por la app o por voz. A Sandra (RRHH_EMAIL o FICHAJE_EMAIL, por defecto s.alvira@dotics.es) le llega un correo
 //   (correo Microsoft de DAN, Resend de respaldo) y un aviso push; en DAN la aprueba o deniega con un comentario.
 // - Al aprobar: se descuenta del saldo y cada día laborable queda como ausencia en el fichaje (no se espera fichaje).
-// - Justificantes y partes de baja: foto o PDF -> correo a Sandra + Drive DAN/RRHH/<persona> (si no hay Drive, queda en KV).
+// - Justificantes y partes de baja: foto o PDF -> adjunto en el correo a Sandra (ella lo guarda) + copia en KV para verlo en DAN.
 // - Sandra (y el administrador) configuran días por persona y año y los tipos de permiso; ven el calendario con solapes.
 // KV: rrhh:config = { tipos: [...], personas: { "2026": { Vasyl: { vacaciones, arrastre, extra: {tipoId: n} } } } }
-//     rrhh:sol:<año> = [ solicitudes ]   rrhh:doc:<id> = { nombre, tipo, b64 } (solo si Drive no está)
+//     rrhh:sol:<año> = [ solicitudes ]   rrhh:doc:<id> = { nombre, tipo, b64 }
 
 import { enviarPush } from "./push.js";
 import { enviarEmail } from "./correo.js";
-import { guardarEnDrive } from "./drive.js";
 import { tecnicos, gestionaFichajes, nombreReal, madrid, esLaborable, ausencia as ausenciaFichaje } from "./fichajes.js";
 
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -144,13 +143,13 @@ export async function anadirJustificante(env, user, { id, anio, nombre, tipo, b6
   if (!b64 || b64.length > 9_000_000) return { error: "El archivo es demasiado grande (máximo unos 6 MB)." };
   const ext = tipo === "application/pdf" ? "pdf" : tipo.split("/")[1].replace("jpeg", "jpg");
   const nom = `${s.desde}-${s.tipo}-${s.user}-${(nombre || "justificante").replace(/\.[a-z0-9]+$/i, "").replace(/[^\w\-áéíóúñÁÉÍÓÚÑ ]/g, "").slice(0, 40)}.${ext}`;
-  const drive = await guardarEnDrive(env, { tipo: "rrhh", subcarpetas: [s.user], nombre: nom, pdfB64: b64, mime: tipo });
-  const j = { nombre: nom, subido: new Date().toISOString(), por: nombreReal(env, user) || user, drive: drive.ok ? drive.url : null };
-  if (!drive.ok) { j.doc = crypto.randomUUID().slice(0, 12); await env.DAN_KV.put(`rrhh:doc:${j.doc}`, JSON.stringify({ nombre: nom, tipo, b64 })); }
+  // Sin Drive (decisión de Alfonso): va adjunto a Sandra por correo y queda una copia en DAN para verlo desde la app
+  const j = { nombre: nom, subido: new Date().toISOString(), por: nombreReal(env, user) || user, doc: crypto.randomUUID().slice(0, 12) };
+  await env.DAN_KV.put(`rrhh:doc:${j.doc}`, JSON.stringify({ nombre: nom, tipo, b64 }));
   s.justificantes.push(j);
   await guardarSol(env, anio, lista);
-  if (!sinCorreo) await enviarEmail(env, { microsoft: true, to: correoRRHH(env), subject: `📎 Justificante de ${s.user}: ${textoSol(s)}`, html: `<p><b>${esc(s.user)}</b> ha enviado un justificante para <b>${esc(textoSol(s))}</b>.</p>${j.drive ? `<p>Guardado en Drive: <a href="${esc(j.drive)}">${esc(nom)}</a></p>` : ""}<p>— DAN</p>`, attachments: [{ filename: nom, content: b64 }] }).catch(() => {});
-  return { resultado: { ok: true, nombre: nom, texto: "Justificante enviado a Sandra" + (j.drive ? " y guardado en Drive." : "."), drive: j.drive } };
+  if (!sinCorreo) await enviarEmail(env, { microsoft: true, to: correoRRHH(env), subject: `📎 Justificante de ${s.user}: ${textoSol(s)}`, html: `<p><b>${esc(s.user)}</b> ha enviado un justificante para <b>${esc(textoSol(s))}</b>. Va adjunto.</p><p>— DAN</p>`, attachments: [{ filename: nom, content: b64 }] }).catch(() => {});
+  return { resultado: { ok: true, nombre: nom, texto: "Justificante enviado a Sandra." } };
 }
 export async function leerDoc(env, user, doc) {
   if (!gestionaFichajes(env, user)) return null;

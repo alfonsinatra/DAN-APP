@@ -14,7 +14,6 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { enviarPush } from "./push.js";
 import { esAdmin } from "./recordatorios.js";
 import { EMPRESAS } from "./empresas.js";
-import { guardarEnDrive } from "./drive.js";
 import { enviarEmail } from "./correo.js";
 
 const TZ = "Europe/Madrid";
@@ -115,7 +114,9 @@ export function calcular(env, doc) {
       else d.incidencias.push("Salida sin entrada a las " + horaTxt(f.efectiva));
     }
     if (abierta) d.abierta = abierta;
-    d.extra = Math.max(0, d.minutos - Math.round(h.horasDia * 60));
+    // Horas extra: lo que pasa de la jornada, sin contar unos pocos minutos (FICHAJE_EXTRA_MIN, por defecto 15)
+    const sobra = d.minutos - Math.round(h.horasDia * 60);
+    d.extra = sobra >= (parseInt(env.FICHAJE_EXTRA_MIN, 10) || 15) ? sobra : 0;
     for (const f of d.fichajes) {
       if (f.origen === "auto" && !f.correcciones.length) d.incidencias.push("Salida automática (horario)");
       if (f.origen === "oficina") d.incidencias.push(`${f.tipo === "entrada" ? "Entrada" : "Salida"} fichada por oficina (${f.por})${f.motivo ? ": " + f.motivo : ""}`);
@@ -293,73 +294,166 @@ export async function cronFichajes(env) {
 export async function pdfMes(env, user, mes, firma = null) {
   const n = nombreReal(env, user); if (!n) return null;
   const doc = await leer(env, mes, n);
-  const dias = calcular(env, doc), res = resumenMes(env, doc), integro = await verificar(doc, mes, n);
+  const dias = calcular(env, doc), res = resumenMes(env, doc), integro = await verificar(doc, mes, n), h = horario(env);
   const emp = EMPRESAS[env.FICHAJE_EMPRESA || "DOTICS"] || EMPRESAS.DOTICS;
   const pdf = await PDFDocument.create();
+  pdf.setTitle(`Registro de jornada ${mes} - ${n}`); pdf.setAuthor(emp.razonSocial);
   const F = await pdf.embedFont(StandardFonts.Helvetica), B = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const W = 595, H = 842, M = 40;
-  let page = pdf.addPage([W, H]), y = H - M;
-  const t = (s, x, yy, size = 9, font = F, color = rgb(0, 0, 0)) => page.drawText(String(s ?? "").replace(/[^\x20-\xFF€]/g, ""), { x, y: yy, size, font, color });
-  const nueva = () => { page = pdf.addPage([W, H]); y = H - M; };
-  t("REGISTRO DE JORNADA", M, y, 15, B); y -= 18;
-  t(`${emp.razonSocial} · CIF ${emp.cif} · ${emp.direccion}, ${emp.cpPoblacion}`, M, y, 8); y -= 14;
+  const logo = emp.logoPng ? await pdf.embedPng(Uint8Array.from(atob(emp.logoPng), (c) => c.charCodeAt(0))).catch(() => null) : null;
+  const [cr, cg, cb] = emp.color || [0.24, 0.22, 0.55];
+  const MORADO = rgb(cr, cg, cb), MORADO_CLARO = rgb(0.93, 0.92, 0.97), NARANJA = rgb(0.96, 0.55, 0.15), GRIS = rgb(0.45, 0.45, 0.5), GRIS_CLARO = rgb(0.96, 0.96, 0.97), VERDE = rgb(0.13, 0.6, 0.4), BLANCO = rgb(1, 1, 1);
+  const W = 595, H = 842, M = 36;
+  const limpia = (s) => String(s ?? "").replace(/[–—]/g, "-").replace(/[^\x20-\xFF€]/g, "");
+  let page, y, nPag = 0;
+  const t = (s, x, yy, size = 9, font = F, color = rgb(0.1, 0.1, 0.15)) => page.drawText(limpia(s), { x, y: yy, size, font, color });
+  const tDer = (s, x, yy, size = 9, font = F, color) => t(s, x - font.widthOfTextAtSize(limpia(s), size), yy, size, font, color);
   const [yy, mm] = mes.split("-");
   const nomMes = new Date(+yy, +mm - 1, 15).toLocaleDateString("es-ES", { month: "long", year: "numeric" });
-  t(`Trabajador/a: ${n}`, M, y, 11, B); t(`Mes: ${nomMes}`, 360, y, 11, B); y -= 22;
-  const cols = [M, 110, 160, 210, 255, 300];
-  const cab = ["Fecha", "Entrada", "Salida", "Horas", "Extra", "Observaciones"];
-  page.drawRectangle({ x: M - 4, y: y - 4, width: W - 2 * M + 8, height: 16, color: rgb(0.88, 0.92, 0.97) });
-  cab.forEach((c, i) => t(c, cols[i], y, 9, B)); y -= 18;
-  const hhmm = (min) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
-  for (const d of dias) {
-    const tramos = d.tramos.length ? d.tramos : [null];
-    const obs = [d.ausencia ? `Ausencia: ${d.ausencia.clase}${d.ausencia.motivo ? " (" + d.ausencia.motivo + ")" : ""}` : "", ...d.incidencias, d.abierta ? "Jornada sin cerrar" : ""].filter(Boolean);
-    const lineas = [];
-    for (const o of obs) { let s = o; while (s.length > 52) { lineas.push(s.slice(0, 52)); s = s.slice(52); } lineas.push(s); }
-    const alto = Math.max(tramos.length, lineas.length, 1) * 11 + 4;
-    if (y - alto < M + 90) nueva();
-    const [, m2, d2] = d.fecha.split("-");
-    t(`${d2}/${m2}`, cols[0], y);
-    tramos.forEach((tr, i) => { if (!tr) return; t(horaTxt(tr.entrada.efectiva), cols[1], y - i * 11); t(horaTxt(tr.salida.efectiva), cols[2], y - i * 11); });
-    if (d.abierta && !d.tramos.length) t(horaTxt(d.abierta.efectiva), cols[1], y);
-    t(d.minutos ? hhmm(d.minutos) : "", cols[3], y); t(d.extra ? hhmm(d.extra) : "", cols[4], y);
-    lineas.forEach((l, i) => t(l, cols[5], y - i * 11, 7.5));
-    y -= alto;
-    page.drawLine({ start: { x: M - 4, y: y + 6 }, end: { x: W - M + 4, y: y + 6 }, thickness: 0.3, color: rgb(0.75, 0.75, 0.75) });
+  const NomMes = nomMes.charAt(0).toUpperCase() + nomMes.slice(1);
+  const pie = () => {
+    page.drawRectangle({ x: 0, y: 0, width: W, height: 22, color: MORADO });
+    t(`${emp.razonSocial} · CIF ${emp.cif} · ${emp.telefono} · ${emp.email}`, M, 8, 7, F, BLANCO);
+    tDer(`Registro de jornada · ${n} · ${NomMes} · pág. ${nPag}`, W - M, 8, 7, F, BLANCO);
+  };
+  const nueva = (cab = true) => {
+    page = pdf.addPage([W, H]); nPag++;
+    // Cabecera corporativa
+    page.drawRectangle({ x: 0, y: H - 6, width: W, height: 6, color: MORADO });
+    page.drawRectangle({ x: 0, y: H - 8, width: W, height: 2, color: NARANJA });
+    if (logo) { const k = 46 / logo.height; page.drawImage(logo, { x: M, y: H - 66, width: logo.width * k, height: 46 }); }
+    tDer("REGISTRO DE JORNADA", W - M, H - 36, 17, B, MORADO);
+    tDer(NomMes, W - M, H - 54, 12, B, NARANJA);
+    t(`${emp.direccion}, ${emp.cpPoblacion}`, M, H - 80, 7.5, F, GRIS);
+    page.drawLine({ start: { x: M, y: H - 88 }, end: { x: W - M, y: H - 88 }, thickness: 0.7, color: MORADO });
+    y = H - 104;
+    pie();
+  };
+  nueva();
+  // Tarjeta del trabajador
+  page.drawRectangle({ x: M, y: y - 34, width: W - 2 * M, height: 40, color: MORADO_CLARO, borderColor: MORADO, borderWidth: 0.6 });
+  t("TRABAJADOR/A", M + 12, y - 8, 7, B, GRIS); t(n, M + 12, y - 24, 14, B, MORADO);
+  t("HORARIO", 260, y - 8, 7, B, GRIS); t(`${txtHM(h.entrada)} - ${txtHM(h.salida)} · ${h.horasDia} h/día`, 260, y - 24, 10, B);
+  t("CENTRO", 410, y - 8, 7, B, GRIS); t("Rivas-Vaciamadrid y obras", 410, y - 24, 9);
+  y -= 50;
+  // KPIs
+  const hm2 = (hd) => { const mi = Math.round(hd * 60); return `${Math.floor(mi / 60)}:${String(mi % 60).padStart(2, "0")} h`; };
+  const kpis = [["DÍAS TRABAJADOS", String(res.dias_trabajados), MORADO], ["HORAS TOTALES", hm2(res.horas), MORADO], ["HORAS EXTRA", hm2(res.extra), res.extra ? NARANJA : GRIS], ["AUSENCIAS", String(res.ausencias), res.ausencias ? VERDE : GRIS]];
+  const kw = (W - 2 * M - 3 * 10) / 4;
+  kpis.forEach(([tit, val, col], i) => {
+    const x = M + i * (kw + 10);
+    page.drawRectangle({ x, y: y - 46, width: kw, height: 46, color: BLANCO, borderColor: col, borderWidth: 1.2 });
+    page.drawRectangle({ x, y: y - 46, width: 4, height: 46, color: col });
+    t(tit, x + 12, y - 14, 7, B, GRIS); t(val, x + 12, y - 38, 20, B, col);
+  });
+  y -= 62;
+  // Gráfico de horas por día
+  const ultDia = new Date(Date.UTC(+yy, +mm, 0)).getUTCDate();
+  const porDia = new Map(dias.map((d) => [d.fecha, d]));
+  const gH = 90, gX = M + 22, gW = W - 2 * M - 22, maxH = Math.max(10, ...dias.map((d) => d.minutos / 60));
+  t("HORAS POR DÍA", M, y, 8, B, MORADO); y -= 8;
+  const base = y - gH;
+  const escY = gH / maxH;
+  for (let v = 0; v <= maxH; v += 2) { const yy2 = base + v * escY; page.drawLine({ start: { x: gX, y: yy2 }, end: { x: gX + gW, y: yy2 }, thickness: 0.3, color: rgb(0.85, 0.85, 0.88) }); tDer(String(v), gX - 4, yy2 - 3, 6, F, GRIS); }
+  const yRef = base + h.horasDia * escY;
+  page.drawLine({ start: { x: gX, y: yRef }, end: { x: gX + gW, y: yRef }, thickness: 0.8, color: NARANJA, dashArray: [3, 2] });
+  tDer(`${h.horasDia} h`, gX - 4, yRef + 4, 6, B, NARANJA);
+  const bw = gW / ultDia;
+  for (let d = 1; d <= ultDia; d++) {
+    const f = `${mes}-${String(d).padStart(2, "0")}`, x = gX + (d - 1) * bw;
+    const lab = esLaborable(env, f), info = porDia.get(f);
+    if (!lab) page.drawRectangle({ x, y: base, width: bw, height: gH, color: GRIS_CLARO });
+    if (info?.minutos) {
+      const hn = Math.min(info.minutos, h.horasDia * 60) / 60, he = info.extra / 60;
+      page.drawRectangle({ x: x + bw * 0.18, y: base, width: bw * 0.64, height: hn * escY, color: MORADO });
+      if (he) page.drawRectangle({ x: x + bw * 0.18, y: base + hn * escY, width: bw * 0.64, height: he * escY, color: NARANJA });
+    } else if (info?.ausencia) page.drawRectangle({ x: x + bw * 0.18, y: base, width: bw * 0.64, height: 6, color: VERDE });
+    const lbl = String(d); t(lbl, x + bw / 2 - F.widthOfTextAtSize(lbl, 5.5) / 2, base - 8, 5.5, F, GRIS);
   }
-  if (y < M + 150) nueva();
-  y -= 6;
-  t(`Total: ${res.dias_trabajados} días · ${String(res.horas).replace(".", ",")} h · horas extra ${String(res.extra).replace(".", ",")} h`, M, y, 10, B); y -= 16;
-  // Anexo: cambios hechos por oficina o automáticos (trazabilidad)
+  y = base - 16;
+  [["Horas de jornada", MORADO], ["Horas extra", NARANJA], ["Ausencia (vacaciones, permiso, baja)", VERDE], ["Fin de semana o festivo", rgb(0.85, 0.85, 0.88)]].forEach(([s, c], i) => {
+    const x = M + 22 + i * 125; page.drawRectangle({ x, y: y - 1, width: 8, height: 7, color: c }); t(s, x + 11, y, 6.5, F, GRIS);
+  });
+  y -= 18;
+  // Tabla de todos los días del mes
+  const cols = [M, M + 70, M + 120, M + 170, M + 215, M + 258];
+  const cab = () => {
+    page.drawRectangle({ x: M, y: y - 5, width: W - 2 * M, height: 17, color: MORADO });
+    ["FECHA", "ENTRADA", "SALIDA", "HORAS", "EXTRA", "OBSERVACIONES"].forEach((c, i) => t(c, cols[i] + 5, y, 7.5, B, BLANCO));
+    y -= 17;
+  };
+  cab();
+  const hhmm = (min) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+  const wd = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+  let zebra = false;
+  for (let dn = 1; dn <= ultDia; dn++) {
+    const f = `${mes}-${String(dn).padStart(2, "0")}`;
+    const d = porDia.get(f) || { fecha: f, tramos: [], minutos: 0, extra: 0, incidencias: [], ausencia: null };
+    const lab = esLaborable(env, f);
+    const tramos = d.tramos.length ? d.tramos : [null];
+    const obs = [d.ausencia ? `${d.ausencia.clase.toUpperCase()}${d.ausencia.motivo ? ": " + d.ausencia.motivo : ""}` : "", ...d.incidencias, d.abierta ? "Jornada sin cerrar" : "", !lab && !d.minutos && !d.ausencia ? (h.festivos.includes(f) ? "Festivo" : "") : ""].filter(Boolean);
+    const lineas = [];
+    for (const o of obs) { let s = o; while (s.length > 58) { lineas.push(s.slice(0, 58)); s = s.slice(58); } lineas.push(s); }
+    const alto = Math.max(tramos.length, lineas.length, 1) * 10 + 4;
+    if (y - alto < M + 40) { nueva(); cab(); }
+    const fondo = d.ausencia ? rgb(0.9, 0.97, 0.93) : !lab ? GRIS_CLARO : zebra ? rgb(0.975, 0.975, 0.99) : null;
+    if (fondo) page.drawRectangle({ x: M, y: y - alto + 8, width: W - 2 * M, height: alto, color: fondo });
+    zebra = !zebra;
+    const gris = !lab && !d.minutos ? GRIS : rgb(0.1, 0.1, 0.15);
+    t(`${wd[new Date(f + "T12:00:00Z").getUTCDay()]} ${String(dn).padStart(2, "0")}/${mm}`, cols[0] + 5, y, 8, d.minutos ? B : F, gris);
+    tramos.forEach((tr, i) => { if (!tr) return; t(horaTxt(tr.entrada.efectiva), cols[1] + 5, y - i * 10, 8.5); t(horaTxt(tr.salida.efectiva), cols[2] + 5, y - i * 10, 8.5); });
+    if (d.abierta && !d.tramos.length) t(horaTxt(d.abierta.efectiva), cols[1] + 5, y, 8.5);
+    if (d.minutos) t(hhmm(d.minutos), cols[3] + 5, y, 8.5, B, MORADO);
+    if (d.extra) t(hhmm(d.extra), cols[4] + 5, y, 8.5, B, NARANJA);
+    lineas.forEach((l, i) => t(l, cols[5] + 5, y - i * 10, 7, F, d.ausencia ? VERDE : GRIS));
+    y -= alto;
+  }
+  // Totales
+  if (y < M + 60) nueva();
+  page.drawRectangle({ x: M, y: y - 8, width: W - 2 * M, height: 20, color: MORADO_CLARO, borderColor: MORADO, borderWidth: 0.8 });
+  t("TOTAL DEL MES", cols[0] + 5, y - 1, 8.5, B, MORADO);
+  t(`${res.dias_trabajados} días`, cols[2] + 5, y - 1, 8.5, B, MORADO);
+  t(hhmm(Math.round(res.horas * 60)), cols[3] + 5, y - 1, 9, B, MORADO);
+  t(hhmm(Math.round(res.extra * 60)), cols[4] + 5, y - 1, 9, B, NARANJA);
+  y -= 28;
+  // Anexo de trazabilidad
   const cambios = doc.eventos.filter((e) => e.tipo === "correccion" || e.origen === "oficina" || e.origen === "auto");
   if (cambios.length) {
-    t("Registros hechos por oficina, correcciones y salidas automáticas:", M, y, 9, B); y -= 12;
+    if (y < M + 80) nueva();
+    t("REGISTROS HECHOS POR OFICINA, CORRECCIONES Y SALIDAS AUTOMÁTICAS", M, y, 8, B, MORADO); y -= 12;
     for (const e of cambios) {
-      if (y < M + 70) nueva();
-      const cuando = `${madrid(new Date(e.reg)).fecha} ${madrid(new Date(e.reg)).hora}`;
+      if (y < M + 40) nueva();
+      const cuando = `${madrid(new Date(e.reg)).fecha.split("-").reverse().join("/")} ${madrid(new Date(e.reg)).hora}`;
       const txt = e.tipo === "correccion"
-        ? `${cuando} · ${e.por} corrige ${(() => { const o = doc.eventos.find((x) => x.id === e.ref); return o ? `${o.tipo} de ${madrid(new Date(o.hora)).fecha} ${horaTxt(o.hora)}` : e.ref; })()} -> ${e.anular ? "ANULADO" : horaTxt(e.hora_nueva)} · ${e.motivo}`
-        : `${cuando} · ${e.por} registra ${e.tipo} ${madrid(new Date(e.hora)).fecha} ${horaTxt(e.hora)} · ${e.motivo || ""}`;
-      let s = txt; while (s.length) { t(s.slice(0, 110), M, y, 7.5); y -= 10; s = s.slice(110); }
+        ? `${cuando} · ${e.por} corrige ${(() => { const o = doc.eventos.find((x) => x.id === e.ref); return o ? `la ${o.tipo} del ${madrid(new Date(o.hora)).fecha.split("-").reverse().join("/")} (${horaTxt(o.hora)})` : e.ref; })()} -> ${e.anular ? "ANULADA" : horaTxt(e.hora_nueva)} · Motivo: ${e.motivo}`
+        : `${cuando} · ${e.por === "DAN" ? "Automático" : e.por} registra ${e.tipo} del ${madrid(new Date(e.hora)).fecha.split("-").reverse().join("/")} a las ${horaTxt(e.hora)}${e.motivo ? " · " + e.motivo : ""}`;
+      let s = txt, pri = true; while (s.length) { t((pri ? "- " : "  ") + s.slice(0, 118), M, y, 7, F, GRIS); y -= 9.5; s = s.slice(118); pri = false; }
     }
     y -= 6;
   }
-  t(`Integridad del registro: ${integro ? "correcta (huella encadenada SHA-256 sin alteraciones)" : "ATENCIÓN: el registro no cuadra con su huella"}.`, M, y, 7.5, F, integro ? rgb(0.2, 0.2, 0.2) : rgb(0.8, 0, 0)); y -= 10;
-  t("Registro diario de jornada según el art. 34.9 del Estatuto de los Trabajadores. Se conserva durante 4 años.", M, y, 7.5); y -= 10;
-  t(`Generado por DAN el ${madrid().fecha} ${madrid().hora}.`, M, y, 7.5); y -= 16;
-  if (y < M + 110) nueva();
-  t("El/la trabajador/a declara que ha revisado este registro de jornada y que está conforme con lo que en él se recoge.", M, y, 8.5, B); y -= 60;
-  if (firma?.png) {
-    const img = await pdf.embedPng(firma.png);
-    const esc = Math.min(180 / img.width, 50 / img.height);
-    page.drawImage(img, { x: W - M - 190, y: y + 2, width: img.width * esc, height: img.height * esc });
+  // Conformidad y firmas
+  if (y < M + 150) nueva();
+  page.drawRectangle({ x: M, y: y - 30, width: W - 2 * M, height: 38, color: rgb(1, 0.96, 0.9), borderColor: NARANJA, borderWidth: 0.8 });
+  t("CONFORMIDAD", M + 10, y - 4, 8, B, NARANJA);
+  t(`${n} declara que ha revisado este registro de jornada de ${nomMes} y que está conforme con lo que en él se recoge.`, M + 10, y - 18, 8.5, B);
+  y -= 48;
+  const bxW = (W - 2 * M - 20) / 2, bxH = 78;
+  for (const [i, [tit, nom, fi]] of [["POR LA EMPRESA", emp.razonSocial, null], ["EL/LA TRABAJADOR/A", n, firma]].entries()) {
+    const x = M + i * (bxW + 20);
+    page.drawRectangle({ x, y: y - bxH, width: bxW, height: bxH, borderColor: MORADO, borderWidth: 0.8, color: BLANCO });
+    page.drawRectangle({ x, y: y - 14, width: bxW, height: 14, color: MORADO });
+    t(tit, x + 8, y - 10, 7.5, B, BLANCO);
+    if (fi?.png) { const img = await pdf.embedPng(fi.png); const k = Math.min((bxW - 20) / img.width, 40 / img.height); page.drawImage(img, { x: x + 10, y: y - 60, width: img.width * k, height: img.height * k }); }
+    t(nom, x + 8, y - bxH + 16, 7.5, F, GRIS);
+    t(fi?.cuando ? `Fecha: ${fi.cuando}` : "Fecha: ____ / ____ / ________", x + 8, y - bxH + 6, 7.5, F, GRIS);
   }
-  page.drawLine({ start: { x: M, y }, end: { x: M + 190, y }, thickness: 0.6 }); page.drawLine({ start: { x: W - M - 190, y }, end: { x: W - M, y }, thickness: 0.6 });
-  t("Firma de la empresa", M, y - 12, 8); t(`Firma del trabajador/a: ${n}`, W - M - 190, y - 12, 8);
-  t("Fecha: ____ / ____ / ________", M, y - 30, 8); t(firma?.cuando ? `Fecha: ${firma.cuando}` : "Fecha: ____ / ____ / ________", W - M - 190, y - 30, 8);
-  if (firma?.cuando) t(`Firmado en pantalla en DAN${firma.presentado && norm(firma.presentado) !== norm(n) ? ` (presentado por ${firma.presentado})` : ""}.`, W - M - 190, y - 42, 7);
+  y -= bxH + 10;
+  if (firma?.cuando) { t(`Firmado en pantalla en DAN${firma.presentado && norm(firma.presentado) !== norm(n) ? ` (presentado por ${firma.presentado})` : ""}.`, M + bxW + 20, y, 7, F, GRIS); y -= 10; }
+  t(`Integridad del registro: ${integro ? "correcta (huella digital encadenada SHA-256, sin alteraciones)" : "ATENCIÓN: el registro no cuadra con su huella digital"}.`, M, y, 7, F, integro ? GRIS : rgb(0.8, 0, 0)); y -= 9;
+  t("Registro diario de jornada conforme al art. 34.9 del Estatuto de los Trabajadores. Se conserva durante 4 años a disposición del trabajador,", M, y, 7, F, GRIS); y -= 9;
+  t(`sus representantes y la Inspección de Trabajo. Generado por DAN el ${madrid().fecha.split("-").reverse().join("/")} a las ${madrid().hora}.`, M, y, 7, F, GRIS);
   return await pdf.save();
 }
+
 
 // ---------- Herramienta de voz ----------
 export const TOOL_FICHAJE = {
@@ -417,9 +511,13 @@ export async function firmarMes(env, quien, { user, mes, firma } = {}) {
   const bytes = await pdfMes(env, n, mes, { png, cuando, presentado: nombreReal(env, quien) || quien });
   let b64 = ""; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   b64 = btoa(b64);
-  const drive = await guardarEnDrive(env, { tipo: "fichaje", subcarpetas: [mes.slice(0, 4), mes.slice(5, 7)], nombre: `Registro-jornada-${mes}-${n}-firmado.pdf`, pdfB64: b64 });
-  await env.DAN_KV.put(`fich:firma:${mes}:${norm(n)}`, JSON.stringify({ cuando: new Date().toISOString(), presentado: nombreReal(env, quien) || quien, drive: drive.ok ? drive.url : null, huella: await sha(b64) }));
-  return { resultado: { ok: true, user: n, mes, drive: drive.ok ? drive.url : null, drive_motivo: drive.ok ? "" : drive.motivo, pdf: b64 } };
+  // Alfonso: no hace falta Drive; el PDF firmado le llega a Sandra por correo y ella lo guarda
+  const to = env.FICHAJE_EMAIL || "s.alvira@dotics.es";
+  const r = await enviarEmail(env, { microsoft: true, to, subject: `✍️ Registro de jornada firmado: ${n} · ${mes}`,
+    html: `<p><b>${n}</b> ha firmado en pantalla su registro de jornada de <b>${mes}</b> (${cuando}).</p><p>Te lo adjunto en PDF para que lo guardes.</p><p>— DAN</p>`,
+    attachments: [{ filename: `Registro-jornada-${mes}-${n}-firmado.pdf`, content: b64 }] }).catch((e) => ({ ok: false, text: async () => e.message }));
+  await env.DAN_KV.put(`fich:firma:${mes}:${norm(n)}`, JSON.stringify({ cuando: new Date().toISOString(), presentado: nombreReal(env, quien) || quien, enviado: !!r.ok, huella: await sha(b64) }));
+  return { resultado: { ok: true, user: n, mes, enviado: !!r.ok, to, pdf: b64 } };
 }
 export async function firmasMes(env, mes) {
   const out = {};
