@@ -241,3 +241,5 @@ a.agenda-btn, a.agenda-btn:visited { color: inherit; white-space: nowrap; }
 .prio { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(60, 200, 120, .15); color: #7dffb5; margin-right: 4px; vertical-align: middle; }
 .prio.urg { background: rgba(255, 77, 77, .2); color: #ff8a8a; }
 .averia.urgente { border-left: 3px solid #ff4d4d; padding-left: 8px; }
+.av-h { margin: 14px 0 2px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #9fd9ff; }
+.averia.curso .av-tit { color: #9fd9ff; }

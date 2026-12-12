@@ -699,7 +699,7 @@ function pintarAverias(d) {
   const e = escapeHtml;
   const push = "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
   $("averiasBody").innerHTML =
-    (d.activa ? `<div class="averia activa"><div class="av-tit">🚗 En curso: ${e(d.activa.titulo)}</div><div class="small">${e(d.activa.direccion || "")}</div>
+    (d.activa ? `<div class="averia activa"><div class="av-tit">🚗 Vas tú (${e(store.name)}): ${e(d.activa.direccion || d.activa.titulo)}</div><div class="small">${e(d.activa.direccion || "")}</div>
       <div class="av-acc"><button class="btn av-parte">📋 Hacer el parte</button><button class="btn av-soltar">Ya no voy</button></div></div>` : "") +
     (!d.ok ? `<div class="stat-line">⚠️ ${e(d.motivo || "Trello no disponible")}</div>` :
       (d.averias.length ? d.averias.map((a) => `<div class="averia ${a.urgente ? "urgente" : ""}" data-id="${e(a.id)}"><div class="av-tit">${a.urgente ? '<span class="prio urg">🚨 URGENTE</span> ' : '<span class="prio">🟢 NORMAL</span> '}${e(a.direccion || a.cliente || a.titulo)}</div>
@@ -707,6 +707,8 @@ function pintarAverias(d) {
         <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}</div></div>`).join("")
         : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +
     `<button class="btn agenda-btn av-nueva">➕ Dar de alta una avería</button>` +
+    ((d.en_curso || []).filter((a) => !d.activa || a.id !== d.activa.id).length ? `<h4 class="av-h">🚗 En curso</h4>` + d.en_curso.filter((a) => !d.activa || a.id !== d.activa.id).map((a) =>
+      `<div class="averia curso"><div class="av-tit">👷 ${e(a.tecnico || "¿?")} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div></div>`).join("") : "") +
     (push && Notification.permission !== "granted" ? `<button class="btn agenda-btn av-push">🔔 Activar avisos de averías nuevas</button>` : "");
   const b = $("averiasBody");
   b.querySelectorAll(".av-voy").forEach((x) => (x.onclick = () => elegirMinutos(x, (min) => aceptar(x.closest(".averia").dataset.id, min))));

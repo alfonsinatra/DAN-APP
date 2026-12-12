@@ -61,16 +61,43 @@ export async function estructura(env, forzar = false) {
 
 // El id de Trello lleva la fecha de creación en sus 8 primeros caracteres
 const creada = (id) => new Date(parseInt(String(id).slice(0, 8), 16) * 1000).toISOString();
+// Campos de la tarjeta. Formatos admitidos: el de la oficina ("•NOMBRE: … •DIRECCION: … •NUMERO DE CONTACTO: …",
+// en una línea o en varias) y el de Placker ("- CLIENTE/NOMBRE: …").
+const CAMPOS = [
+  ["cliente", /^(CLIENTE|NOMBRE)/], ["direccion", /^DIRECCI/], ["telefono", /^(N[UÚ]MERO DE CONTACTO|TEL[EÉ]FONO|CONTACTO|M[OÓ]VIL)/],
+  ["descripcion", /^(DESCRIPCI|AVER[IÍ]A|INCIDENCIA)/], ["equipo", /^TIPO DE PUERTA|^EQUIPO/], ["contrato", /CONTRATO/], ["otra", /^OTRA INF/],
+];
+export function camposTarjeta(desc) {
+  const out = {};
+  const partes = String(desc || "").replace(/\r/g, "").split(/\n|•|·(?=\s*[A-ZÁÉÍÓÚÑ/ ]{4,}:)/);
+  for (let p of partes) {
+    p = p.replace(/^[\s\-*]+/, "");
+    const m = p.match(/^([A-ZÁÉÍÓÚÑa-záéíóúñ/ ]{3,40}?)\s*:\s*(.*)$/);
+    if (!m) continue;
+    const etiqueta = norm(m[1]);
+    const campo = CAMPOS.find(([, re]) => re.test(etiqueta));
+    if (campo && !out[campo[0]]) out[campo[0]] = m[2].trim();
+  }
+  return out;
+}
+// Tarjeta plantilla o sin datos reales (todos los campos vacíos)
+export const esPlantilla = (card) => {
+  const c = camposTarjeta(card.desc);
+  const hay = ["cliente", "direccion", "telefono", "descripcion"].some((k) => (c[k] || "").length > 1);
+  return !hay && /NOMBRE\s*:|DIRECCI[OÓ]N\s*:/i.test(`${card.name} ${card.desc}`) || (!String(card.desc || "").trim() && /^\s*AVER[IÍ]A\s*:?\s*$/i.test(card.name || ""));
+};
+const PREFIJO_TEC = /^👷 [^·]+ · /;
 function resumen(card, listas) {
-  const desc = String(card.desc || "");
-  const c = datosContacto({ descripcion: desc });
-  const descr = (desc.match(/(?:DESCRIPCI[OÓ]N|AVER[IÍ]A|INCIDENCIA)[^:\n]*:[ \t]*([^\n]*)/i)?.[1] || "").trim();
+  const c = camposTarjeta(card.desc);
+  const tel = ((c.telefono || "").match(/\+?\d[\d\s.-]{7,}\d/) || [""])[0].replace(/[\s.-]/g, "");
   return {
-    id: card.id, titulo: card.name, cliente: c.cliente, telefono: c.telefono, direccion: c.direccion,
-    descripcion: (/^-\s/.test(descr) ? "" : descr).slice(0, 300) || desc.replace(/\s+/g, " ").slice(0, 200),
+    id: card.id, titulo: String(card.name || "").replace(PREFIJO_TEC, ""), cliente: (c.cliente || "").slice(0, 120), telefono: tel, direccion: (c.direccion || "").slice(0, 200),
+    descripcion: (c.descripcion || "").slice(0, 300) || (Object.keys(c).length ? "" : String(card.desc || "").replace(/\s+/g, " ").slice(0, 200)),
+    equipo: (c.equipo || "").slice(0, 100), contrato: (c.contrato || "").slice(0, 60),
     creada: creada(card.id), url: card.shortUrl, lista: listas.find((l) => l.id === card.idList)?.nombre || "",
     etiquetas: (card.labels || []).map((l) => l.name).filter(Boolean),
     urgente: /URGENTE/i.test(card.name || "") || (card.labels || []).some((l) => /URGENTE/i.test(l.name || "")),
+    tecnico: (String(card.name || "").match(/^👷 ([^·]+) · /) || [])[1]?.trim() || "",
   };
 }
 
@@ -81,9 +108,16 @@ export async function averiasPendientes(env) {
   if (!e.ok) return e;
   const cards = (await Promise.all(e.pendientes.map((l) => t(env, `/lists/${l.id}/cards`, { params: { fields: "name,desc,idList,shortUrl,labels,idMembers" } })))).flat();
   const tomadas = env.DAN_KV ? await Promise.all(cards.map((c) => env.DAN_KV.get(`averia:tomada:${c.id}`).catch(() => null))) : [];
-  const averias = cards.map((c, i) => ({ ...resumen(c, e.pendientes), tomada_por: tomadas[i] || "" })).filter((a) => !a.tomada_por)
+  const averias = cards.map((c, i) => (esPlantilla(c) ? null : { ...resumen(c, e.pendientes), tomada_por: tomadas[i] || "" })).filter((a) => a && !a.tomada_por)
     .sort((a, b) => (a.creada < b.creada ? 1 : -1));
-  return { ok: true, tablero: e.tablero.nombre, averias };
+  // En curso: quién va a cada una (para que todos lo vean)
+  let en_curso = [];
+  if (e.en_curso) {
+    const cc = await t(env, `/lists/${e.en_curso.id}/cards`, { params: { fields: "name,desc,idList,shortUrl,labels" } }).catch(() => []);
+    const quien = env.DAN_KV ? await Promise.all(cc.map((c) => env.DAN_KV.get(`averia:tomada:${c.id}`).catch(() => null))) : [];
+    en_curso = cc.filter((c) => !esPlantilla(c)).map((c) => { const r = resumen(c, [e.en_curso]); return { ...r, tecnico: quien[cc.indexOf(c)] || r.tecnico }; });
+  }
+  return { ok: true, tablero: e.tablero.nombre, averias, en_curso };
 }
 
 export async function averiaActiva(env, user) {
@@ -104,7 +138,8 @@ export async function aceptarAveria(env, id, user, minutos) {
   if (!e.pendientes.some((l) => l.id === card.idList) && !ya) return { error: "Esa avería ya no está en pendientes (puede que la haya cogido alguien en Trello)." };
   if (env.DAN_KV) await env.DAN_KV.put(`averia:tomada:${id}`, user, { expirationTtl: 60 * 60 * 24 * 30 });
   const avisos = [];
-  if (e.en_curso) await t(env, `/cards/${id}`, { method: "PUT", params: { idList: e.en_curso.id, pos: "top" } }).catch((x) => avisos.push("no se pudo mover de lista: " + x.message));
+  const nombreNuevo = `👷 ${user.toUpperCase()} · ${String(card.name || "").replace(PREFIJO_TEC, "")}`.slice(0, 250);
+  await t(env, `/cards/${id}`, { method: "PUT", params: { name: nombreNuevo, ...(e.en_curso ? { idList: e.en_curso.id, pos: "top" } : {}) } }).catch((x) => avisos.push("no se pudo mover/renombrar: " + x.message));
   const usuario = Object.fromEntries(lista(env.TRELLO_MIEMBROS, []).map((p) => p.split(/[:=]/).map((s) => s.trim())))[user];
   if (usuario) {
     try {
@@ -134,7 +169,15 @@ export async function soltarAveria(env, user) {
   const a = await averiaActiva(env, user);
   if (!a) return { ok: true };
   await env.DAN_KV.delete(`averia:activa:${norm(user)}`).catch(() => {});
-  return { ok: true, titulo: a.titulo };
+  await env.DAN_KV.delete(`averia:tomada:${a.id}`).catch(() => {});
+  // Vuelve a ABIERTAS, sin el nombre del técnico, con comentario
+  if (trelloConfigurado(env)) {
+    const e = await estructura(env).catch(() => null);
+    const card = await t(env, `/cards/${a.id}`, { params: { fields: "name" } }).catch(() => null);
+    if (card) await t(env, `/cards/${a.id}`, { method: "PUT", params: { name: String(card.name).replace(PREFIJO_TEC, ""), ...(e?.pendientes?.[0] ? { idList: e.pendientes[0].id, pos: "top" } : {}) } }).catch(() => {});
+    await t(env, `/cards/${a.id}/actions/comments`, { method: "POST", params: { text: `↩️ ${user} ya no va. Vuelve a pendientes (desde D.A.N. a las ${hora()}).` } }).catch(() => {});
+  }
+  return { ok: true, titulo: a.titulo, devuelta: true };
 }
 
 // Cron cada 5 min: averías nuevas desde la última revisión (solo en horario de avisos)
@@ -182,6 +225,8 @@ export const TOOL_AVERIAS = {
       direccion: { type: "string", description: "crear: dirección completa con población (obligatorio)" },
       descripcion: { type: "string", description: "crear: qué le pasa a la puerta, redactado claro (obligatorio)" },
       urgente: { type: "boolean", description: "crear: true si es urgente" },
+      equipo: { type: "string", description: "crear: tipo de puerta, si lo dice" },
+      contrato: { type: "string", description: "crear: 'CON CONTRATO' o 'SIN CONTRATO', si lo dice" },
       id: { type: "string", description: "aceptar: id de la avería (de listar). Vacío en el resto." },
       minutos: { type: ["integer", "null"], description: "aceptar: en cuántos minutos llega, si lo dice. null si no." },
     },
@@ -214,7 +259,9 @@ export async function crearAveria(env, d, user) {
   const cl = String(d.cliente).trim(), dir = String(d.direccion).trim();
   const name = `${d.urgente ? "🚨 URGENTE · " : "🟢 "}AVERÍA: ${cl.toUpperCase()}. ${dir.toUpperCase()}`.slice(0, 200);
   const etiqueta = await etiquetaPrioridad(env, e.tablero.id, !!d.urgente).catch(() => null);
-  const desc = `- CLIENTE/NOMBRE: ${cl}\n- TELÉFONO DE CONTACTO: ${String(d.telefono || "").trim()}\n- DIRECCIÓN COMPLETA: ${dir}\n- DESCRIPCIÓN DE LA AVERÍA: ${String(d.descripcion).trim()}\n- OTRA INFORMACIÓN DE INTERES: Creada desde D.A.N. por ${user}`;
+  // Mismo formato que las tarjetas de la oficina
+  const desc = `•NOMBRE: ${cl}\n•DIRECCION: ${dir}\n•TIPO DE PUERTA: ${String(d.equipo || "").trim()}\n•DESCRIPCION: ${String(d.descripcion).trim()}\n` +
+    `•OTRA INFORMACION: Creada desde D.A.N. por ${user}\n•NUMERO DE CONTACTO: ${String(d.telefono || "").trim()}\n•CON CONTRATO/SIN CONTRATO: ${String(d.contrato || "").trim()}`;
   const card = await t(env, "/cards", { method: "POST", params: { idList: lista.id, name, desc, pos: "top", ...(etiqueta ? { idLabels: etiqueta } : {}) } });
   // Se marca como vista para que el aviso de 5 minutos no la repita (el aviso se manda ya desde el servidor)
   if (env.DAN_KV) {
