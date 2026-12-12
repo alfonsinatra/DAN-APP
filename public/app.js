@@ -642,6 +642,122 @@ async function api(path, body, raw = false) {
   return data;
 }
 
+// ---------------- Averías de Trello ----------------
+let averiasCache = null;
+async function cargarAverias(abrir = false) {
+  if (!store.token) return;
+  try {
+    const d = await api("/api/averias", {});
+    averiasCache = d;
+    if (!d.ok && !d.activa) { $("btnAverias").classList.add("hidden"); return; }
+    $("btnAverias").classList.remove("hidden");
+    const n = (d.averias || []).length;
+    $("averiasBadge").textContent = n > 9 ? "9+" : String(n);
+    $("averiasBadge").classList.toggle("hidden", !n);
+    // Aviso dentro de la app de las que no había visto (las notificaciones push llegan aunque esté cerrada)
+    const vistas = new Set(JSON.parse(localStorage.getItem("dan_av_vistas") || "null") || []);
+    const primera = !localStorage.getItem("dan_av_vistas");
+    const nuevas = (d.averias || []).filter((a) => !vistas.has(a.id));
+    localStorage.setItem("dan_av_vistas", JSON.stringify((d.averias || []).map((a) => a.id)));
+    if (!primera && nuevas.length && !abrir) avisoNuevas(nuevas);
+    if (abrir || !$("averiasPanel").classList.contains("hidden")) pintarAverias(d);
+    const empty = log.querySelector(".empty");
+    if (d.activa && empty && !log.querySelector(".averia-curso")) {
+      const box = document.createElement("div");
+      box.className = "agenda-hoy averia-curso";
+      box.innerHTML = `<div class="agenda-tit">🚗 Avería en curso</div><div class="agenda-item">${escapeHtml(d.activa.titulo)}</div><button class="btn agenda-btn">📋 Hacer el parte</button>`;
+      box.querySelector("button").onclick = () => send("Quiero hacer el parte de la avería en curso.");
+      empty.after(box);
+    }
+  } catch { /* sin Trello */ }
+}
+function tituloAveria(a) { return "🆕 NUEVA AVERÍA EN " + String(a.direccion || a.cliente || a.titulo).toUpperCase(); }
+function avisoNuevas(nuevas) {
+  const empty = log.querySelector(".empty");
+  const box = document.createElement("div");
+  box.className = "agenda-hoy avisos averia-nueva";
+  box.innerHTML = nuevas.slice(0, 3).map((a) => `<div class="agenda-tit">${escapeHtml(tituloAveria(a))}</div><div class="agenda-item">${escapeHtml(a.descripcion || a.titulo)}</div>`).join("") +
+    `<button class="btn agenda-btn">Ver averías pendientes</button>`;
+  box.querySelector("button").onclick = () => { box.remove(); abrirAverias(); };
+  if (empty) empty.after(box); else log.appendChild(box);
+  log.scrollTop = log.scrollHeight;
+}
+function abrirAverias() { releaseMic(); $("averiasPanel").classList.remove("hidden"); $("averiasBody").innerHTML = "Cargando…"; $("averiasMsg").textContent = ""; cargarAverias(true); }
+$("btnAverias").onclick = abrirAverias;
+$("averiasClose").onclick = () => $("averiasPanel").classList.add("hidden");
+const haceCuanto = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
+function pintarAverias(d) {
+  const e = escapeHtml;
+  const push = "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+  $("averiasBody").innerHTML =
+    (d.activa ? `<div class="averia activa"><div class="av-tit">🚗 En curso: ${e(d.activa.titulo)}</div><div class="small">${e(d.activa.direccion || "")}</div>
+      <div class="av-acc"><button class="btn av-parte">📋 Hacer el parte</button><button class="btn av-soltar">Ya no voy</button></div></div>` : "") +
+    (!d.ok ? `<div class="stat-line">⚠️ ${e(d.motivo || "Trello no disponible")}</div>` :
+      (d.averias.length ? d.averias.map((a) => `<div class="averia" data-id="${e(a.id)}"><div class="av-tit">${e(a.direccion || a.cliente || a.titulo)}</div>
+        <div>${e(a.descripcion || a.titulo)}</div><div class="small">${e(a.cliente || "")}${a.cliente ? " · " : ""}${haceCuanto(a.creada)}${a.telefono ? " · 📞 " + e(a.telefono) : ""}</div>
+        <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}</div></div>`).join("")
+        : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +
+    (push && Notification.permission !== "granted" ? `<button class="btn agenda-btn av-push">🔔 Activar avisos de averías nuevas</button>` : "");
+  const b = $("averiasBody");
+  b.querySelectorAll(".av-voy").forEach((x) => (x.onclick = () => elegirMinutos(x, (min) => aceptar(x.closest(".averia").dataset.id, min))));
+  b.querySelector(".av-parte")?.addEventListener("click", () => { $("averiasPanel").classList.add("hidden"); send("Quiero hacer el parte de la avería en curso."); });
+  b.querySelector(".av-soltar")?.addEventListener("click", async () => { await api("/api/averias/soltar", {}).catch(() => {}); cargarAverias(true); });
+  b.querySelector(".av-push")?.addEventListener("click", activarPush);
+}
+function elegirMinutos(btn, fn) {
+  const cont = btn.closest(".av-acc");
+  if (cont.querySelector(".camino-sel")) return;
+  const sel = document.createElement("div");
+  sel.className = "camino-sel";
+  sel.innerHTML = `<span>¿En cuánto llegas?</span>` + [15, 30, 45, 60].map((m) => `<button class="mini" data-m="${m}">${m} min</button>`).join("");
+  sel.querySelectorAll("button").forEach((b) => (b.onclick = () => { sel.remove(); fn(+b.dataset.m); }));
+  cont.after(sel);
+}
+async function aceptar(id, minutos) {
+  $("averiasMsg").textContent = "Asignándotela…";
+  try {
+    const r = await api("/api/averias/aceptar", { id, minutos });
+    $("averiasMsg").textContent = "";
+    $("averiasPanel").classList.add("hidden");
+    const txt = `🚗 Avería asignada a ti: ${r.titulo}.${r.movida_a ? ` En Trello está en "${r.movida_a}".` : ""} Cuando termines, pulsa Parte o dime "hacer el parte".`;
+    history.push({ role: "assistant", content: txt }); store.history = history;
+    const div = addMessage("assistant", txt);
+    if (r.whatsapp) div.insertBefore(botonWhatsApp(r.whatsapp), div.querySelector(".replay"));
+    cargarAverias();
+  } catch (err) { $("averiasMsg").textContent = "⚠️ " + err.message; cargarAverias(true); }
+}
+function botonWhatsApp(url) {
+  const a = document.createElement("a");
+  a.className = "btn whatsapp"; a.href = url; a.target = "_blank"; a.rel = "noopener";
+  a.textContent = "📲 Avisar al cliente por WhatsApp";
+  return a;
+}
+// Notificaciones push (llegan aunque DAN esté cerrada)
+async function activarPush() {
+  try {
+    if ((await Notification.requestPermission()) !== "granted") { $("averiasMsg").textContent = "Sin permiso de notificaciones. Actívalo en los ajustes del móvil."; return; }
+    const reg = await navigator.serviceWorker.ready;
+    const { clave } = await api("/api/push/clave", {});
+    const raw = Uint8Array.from(atob(clave.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((clave.length + 3) % 4)), (c) => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw }));
+    await api("/api/push/alta", { sub: sub.toJSON() });
+    await api("/api/push/prueba", {});
+    $("averiasMsg").textContent = "🔔 Avisos activados en este móvil.";
+    document.querySelector(".av-push")?.remove();
+  } catch (err) { $("averiasMsg").textContent = "No se han podido activar los avisos: " + err.message + (/iPhone|iPad/.test(navigator.userAgent) ? " (en iPhone, DAN tiene que estar instalada en la pantalla de inicio)." : ""); }
+}
+// Si ya dio permiso, renueva la suscripción al abrir (por si ha caducado)
+async function renovarPush() {
+  try {
+    if (!("PushManager" in window) || Notification.permission !== "granted") return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await api("/api/push/alta", { sub: sub.toJSON() });
+  } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) cargarAverias(); });
+setInterval(() => { if (!document.hidden) cargarAverias(); }, 180000);
+
 // ---------------- Conversación ----------------
 const log = $("log");
 
@@ -848,7 +964,9 @@ async function send(text) {
     const prs = data.presupuestos || [];
     history.push({ role: "assistant", content: data.text, sources: data.sources || [], presupuestos: prs.map(({ pdf, ...r }) => r) });
     store.history = history;
-    addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
+    const divR = addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
+    for (const ac of data.acciones || []) if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
+    if ((data.acciones || []).length) cargarAverias();
     setMode("idle");
     if (data.parte) { conversa = false; openParte(data.parte); }
     else maybeQuickReplies(data.text);
@@ -1245,6 +1363,7 @@ function openParte(p) {
     `${escapeHtml(p.equipo)} · ${escapeHtml(p.tipo_servicio)} · <b>${escapeHtml(p.estado)}</b><br>` +
     `Técnicos: ${escapeHtml(p.tecnicos.join(", "))} · ${escapeHtml(String(p.horas_totales))} h totales`;
   $("firmaNombre").value = p.contacto || "";
+  $("firmaMovil").value = p.telefono || "";
   $("parteError").textContent = "";
   renderFotos();
   $("partePanel").classList.remove("hidden");
@@ -1313,7 +1432,8 @@ firmaCanvas.addEventListener("pointerup", endDraw);
 firmaCanvas.addEventListener("pointercancel", endDraw);
 $("btnFirmaBorrar").onclick = clearFirma;
 
-function updateEnviar() { $("btnParteEnviar").disabled = !(parteFotos.length >= 2 && firmaHecha); }
+function updateEnviar() { $("btnParteEnviar").disabled = !(parteFotos.length >= 2 && firmaHecha && telWhatsApp($("firmaMovil").value)); }
+$("firmaMovil").addEventListener("input", () => updateEnviar());
 
 function firmaPNG() {
   // Recorta y reduce la firma para que pese poco
@@ -1334,8 +1454,9 @@ $("btnParteEnviar").onclick = async () => {
   btn.disabled = true; btn.textContent = "Enviando…";
   $("parteError").textContent = "";
   setMode("thinking");
+  const movil = $("firmaMovil").value.trim();
   const body = {
-    parte: parteActual,
+    parte: { ...parteActual, telefono: movil || parteActual.telefono },
     fotos: parteFotos.map((f) => f.data),
     firma: { png: firmaPNG(), nombre: $("firmaNombre").value.trim() },
   };
@@ -1441,6 +1562,7 @@ function logout() {
   store.token = null;
   stopSpeaking();
   $("btnStats").classList.add("hidden");
+  $("btnAverias").classList.add("hidden");
   $("login").classList.remove("hidden");
 }
 $("loginForm").onsubmit = async (e) => {
@@ -1469,6 +1591,9 @@ async function start() {
     const s = await r.json();
     azureVoice = !!s.voz;
     colaEnviar();
+    cargarAverias(new URLSearchParams(location.search).has("averias"));
+    if (new URLSearchParams(location.search).has("averias")) { $("averiasPanel").classList.remove("hidden"); window.history.replaceState(null, "", "/"); }
+    renovarPush();
     $("btnStats").classList.toggle("hidden", !s.admin);
   } catch {}
 }

@@ -16,6 +16,8 @@ import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "
 import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
 import { TOOL_MANUAL, manualesTool } from "./manuales.js";
 import { copiaSeguridad } from "./backup.js";
+import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
+import { clavePublica, altaPush, enviarPush } from "./push.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
@@ -29,7 +31,13 @@ export default {
   // Cron de Cloudflare (wrangler.toml [triggers]): resumen semanal al administrador cada lunes
   // Lunes: resumen semanal + copia de seguridad en Drive. Cada día: aviso de presupuestos para reclamar.
   async scheduled(event, env, ctx) {
-    if (event.cron === "0 7 * * 1") {
+    if (event.cron === "*/5 * * * *") {
+      // Averías nuevas en Trello -> aviso push a todos los técnicos
+      ctx.waitUntil((async () => {
+        const nuevas = await averiasNuevas(env);
+        for (const a of nuevas.slice(0, 5)) await enviarPush(env, "todos", { title: tituloAviso(a), body: [a.descripcion, a.cliente].filter(Boolean).join(" · ").slice(0, 160), url: "/?averias=1", tag: "averia-" + a.id });
+      })().catch((e) => console.error("Averías", e?.message)));
+    } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
     } else {
@@ -84,6 +92,25 @@ export default {
         const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
         return json({ ...ag, recordatorios, avisos });
       }
+      if (url.pathname === "/api/averias") {
+        const [p, activa] = await Promise.all([averiasPendientes(env).catch((e) => ({ ok: false, motivo: e.message })), averiaActiva(env, user)]);
+        return json({ ...p, activa });
+      }
+      if (url.pathname === "/api/averias/aceptar" && request.method === "POST") {
+        const b = await request.json().catch(() => ({}));
+        const out = await aceptarAveria(env, b.id, user, parseInt(b.minutos, 10) || null).catch((e) => ({ error: e.message }));
+        if (out.error) return json({ error: out.error }, 409);
+        const tel = telWhatsApp(out.resultado.telefono);
+        return json({ ...out.resultado, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, parseInt(b.minutos, 10) || null))}` : "" });
+      }
+      if (url.pathname === "/api/averias/soltar" && request.method === "POST") return json(await soltarAveria(env, user));
+      if (url.pathname === "/api/averias/config") {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        return json(trelloConfigurado(env) ? await estructura(env, true).catch((e) => ({ ok: false, motivo: e.message })) : { ok: false, motivo: "Faltan TRELLO_KEY y TRELLO_TOKEN en Cloudflare." });
+      }
+      if (url.pathname === "/api/push/clave") return json({ clave: env.DAN_KV ? await clavePublica(env) : "" });
+      if (url.pathname === "/api/push/alta" && request.method === "POST") return json(await altaPush(env, user, (await request.json().catch(() => ({}))).sub));
+      if (url.pathname === "/api/push/prueba" && request.method === "POST") return json(await enviarPush(env, [user], { title: "🔔 Avisos de DAN activados", body: "Así te llegarán las averías nuevas.", url: "/" }));
       if (url.pathname === "/api/recordatorio-hecho" && request.method === "POST") {
         const b = await request.json().catch(() => ({}));
         return json({ ok: await marcarHecho(env, user, String(b.id || "")) });
@@ -106,6 +133,7 @@ export default {
           const fecha = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
           ctx?.waitUntil?.(registrarParte(env, out.registro).catch((e) => console.error("Registro parte", e?.message)));
           ctx?.waitUntil?.(fichaDesdeParte(env, { ...out.registro, fecha }).catch((e) => console.error("Ficha", e?.message)));
+          ctx?.waitUntil?.(cerrarConParte(env, user, { numero: out.numero, estado: out.registro.estado, drive: out.drive }).catch((e) => console.error("Trello parte", e?.message)));
           out.encuesta = await crearEncuesta(env, url.origin, { numero: out.numero, empresa: out.registro.empresa, cliente: out.registro.cliente, tecnico: user }).catch(() => null);
           delete out.registro;
         }
@@ -225,9 +253,11 @@ async function chat(request, env, user, ctx) {
     ];
   }
 
+  const activa = await averiaActiva(env, user).catch(() => null);
   const simple = !img && history.length === 1 && typeof last.content === "string" && SIMPLE.test(last.content);
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-  const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha y hora de hoy: ${new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} (Madrid).`;
+  const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha y hora de hoy: ${new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} (Madrid).` +
+    (activa ? `\n\nAvería en curso de este técnico (aceptada desde Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, descripcion: activa.descripcion })}. Si pide hacer el parte, usa estos datos (cliente, dirección, teléfono, avería) y pregunta solo lo que falte.` : "");
 
   let params;
   if (simple) {
@@ -254,6 +284,7 @@ async function chat(request, env, user, ctx) {
         TOOL_LOCALIZAR,
         TOOL_HISTORIAL,
         TOOL_MANUAL,
+        ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
       ],
       betas: ["server-side-fallback-2026-07-01"],
@@ -266,6 +297,7 @@ async function chat(request, env, user, ctx) {
   const cited = new Map();
   const found = new Map();
   const presupuestos = [];
+  const acciones = [];
   let parte = null;
   let container;
   let resp;
@@ -317,6 +349,17 @@ async function chat(request, env, user, ctx) {
       }
       if (block.name === TOOL_HISTORIAL.name) {
         const out = await historialTool(env, block.input, user).catch((e) => ({ error: "Error al leer el historial: " + e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+          : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_AVERIAS.name) {
+        const out = await averiasTool(env, block.input, user).catch((e) => ({ error: e.message }));
+        if (!out.error && block.input?.accion === "aceptar") {
+          const tel = telWhatsApp(out.resultado.telefono);
+          acciones.push({ tipo: "averia", titulo: out.resultado.titulo, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` : "" });
+          out.resultado.boton_whatsapp = tel ? "La app muestra un botón para avisar al cliente por WhatsApp." : "No hay teléfono del cliente en la tarjeta: no se puede avisar por WhatsApp.";
+        }
         results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
@@ -373,7 +416,7 @@ async function chat(request, env, user, ctx) {
 
   registrar(env, ctx, user, uso);
   const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
-  return json({ text, sources, presupuestos, parte, model: resp.model || params.model });
+  return json({ text, sources, presupuestos, parte, acciones, model: resp.model || params.model });
 }
 
 function registrarUso(a, b) {
@@ -470,4 +513,10 @@ function assetLinks(env) {
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+function telWhatsApp(t) {
+  let d = String(t || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (/^[6789]\d{8}$/.test(d)) d = "34" + d;
+  return /^\d{10,15}$/.test(d) ? d : "";
 }

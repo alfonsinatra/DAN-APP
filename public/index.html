@@ -29,6 +29,7 @@
   <header class="top">
     <div class="who"><span class="dot"></span><span id="userName">—</span></div>
     <div class="top-actions">
+      <button id="btnAverias" class="icon-btn hidden" title="Averías pendientes" aria-label="Averías pendientes">🔧<span id="averiasBadge" class="badge hidden"></span></button>
       <button id="btnStats" class="icon-btn hidden" title="Funciones de CEO" aria-label="Funciones de CEO" aria-haspopup="menu">👑</button>
       <button id="btnVoice" class="icon-btn" title="Voz activada" aria-label="Voz">🔊</button>
       <button id="btnNew" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">✚</button>
@@ -89,6 +90,14 @@
     <button data-a="copia">💾 <span>Copia de seguridad ahora</span></button>
     <button data-a="resumen">📧 <span>Enviarme el resumen semanal</span></button>
   </div>
+  <section id="averiasPanel" class="stats-panel hidden" aria-label="Averías pendientes">
+    <div class="stats-head">
+      <b>🔧 Averías pendientes</b>
+      <button id="averiasClose" class="icon-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="averiasBody" class="stats-body"></div>
+    <div id="averiasMsg" class="stats-msg"></div>
+  </section>
   <section id="statsPanel" class="stats-panel hidden" aria-label="Estadísticas">
     <div class="stats-head">
       <b>📊 Estadísticas de DAN</b>
@@ -120,6 +129,9 @@
       <div class="firma-row">
         <input id="firmaNombre" type="text" placeholder="Nombre de quien firma">
         <button id="btnFirmaBorrar" class="btn">Borrar</button>
+      </div>
+      <div class="firma-row">
+        <input id="firmaMovil" type="tel" inputmode="tel" placeholder="📱 Móvil del cliente (para la encuesta)" autocomplete="off">
       </div>
       <p id="parteError" class="error"></p>
       <div class="sheet-actions">
