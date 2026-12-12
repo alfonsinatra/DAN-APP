@@ -598,6 +598,17 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   if (a === "personal") return abrirPersonal();
   if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
   if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
+  if (a === "spotify") {
+    try {
+      const st = await api("/api/spotify/estado", {});
+      if (!st.configurado) return addMessage("assistant", "🎵 Para manejar tu Spotify falta registrar DAN en Spotify for Developers y poner SPOTIFY_CLIENT_ID y SPOTIFY_CLIENT_SECRET en Cloudflare. Tienes los pasos en el manual de Dirección.", { error: true });
+      if (!st.conectado) { const r = await api("/api/spotify/conectar", {}); location.href = r.url; return; }
+      const d = addMessage("assistant", "🎵 Tu Spotify está conectado. Pídeme por voz: «pon a Estopa», «pon una lista de rock», «siguiente», «para la música». Suena en la app de Spotify del móvil (y en CarPlay).");
+      const b = document.createElement("button"); b.className = "btn fich-mini"; b.textContent = "Desconectar Spotify";
+      b.onclick = async () => { if (!confirm("¿Desconectar tu Spotify de DAN?")) return; await api("/api/spotify/desconectar", {}); musicaSonando = false; b.replaceWith(document.createTextNode("Spotify desconectado.")); };
+      d.appendChild(b); return;
+    } catch (err) { return addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+  }
   if (a === "correo" || a === "correo_conectar") {
     try {
       const st = await api("/api/correo/estado", {});
@@ -804,8 +815,12 @@ function stopSpeaking() {
 // Modo conversación (partes): cuando DAN termina de hablar, se vuelve a abrir el micrófono solo
 let conversa = false;
 let pendienteWhatsApp = null; // en modo conducción, WhatsApp se abre solo cuando DAN termina de hablar
+// 🎵 Con Spotify sonando, el iPhone lo pausa al usar el micro o la voz de DAN: al terminar de hablar se reanuda y no se reabre el micro.
+let musicaSonando = false;
+const enlaceSpotify = (uri) => { const m = String(uri || "").match(/^spotify:(\w+):(\w+)$/); return m ? `https://open.spotify.com/${m[1]}/${m[2]}` : "https://open.spotify.com/"; };
 function onSpeechDone() {
   if (store.conduccion && pendienteWhatsApp) { const u = pendienteWhatsApp; pendienteWhatsApp = null; location.href = u; return; }
+  if (musicaSonando) { api("/api/spotify/reanudar", {}).catch(() => {}); return; }
   if ((conversa || store.conduccion) && !busy && !listening && $("partePanel").classList.contains("hidden")) setTimeout(() => startListening(true), 250);
 }
 
@@ -2289,6 +2304,14 @@ async function send(text) {
       if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
       if (ac.whatsapp && ac.abrir && store.conduccion) pendienteWhatsApp = ac.whatsapp;
       if (ac.tipo === "rrhh") refrescarPortal();
+      if (ac.tipo === "musica") {
+        if ("sonando" in ac) musicaSonando = !!ac.sonando;
+        if (ac.abrir) {
+          const a = document.createElement("a"); a.className = "btn primary fich-mini"; a.href = enlaceSpotify(ac.abrir); a.target = "_blank"; a.rel = "noopener"; a.textContent = "▶️ Abrir en Spotify";
+          divR.insertBefore(a, divR.querySelector(".replay"));
+          if (store.conduccion) pendienteWhatsApp = a.href;
+        }
+      }
       if (ac.tipo === "fichar") hacerFichaje(ac.que, "voz").then((r) => { addMessage("assistant", "⏱️ " + r.texto); refrescarFichBadge(); }).catch((e) => addMessage("assistant", "⚠️ " + e.message, { error: true }));
     }
     if (store.conduccion) $("condTexto").textContent = plainForSpeech(data.text).slice(0, 400);
@@ -2296,6 +2319,8 @@ async function send(text) {
     setMode("idle");
     if (data.parte) { conversa = false; openParte(data.parte); }
     else maybeQuickReplies(data.text);
+    // Si acaba de empezar la música, DAN no habla (cortaría Spotify)
+    if ((data.acciones || []).some((ac) => ac.tipo === "musica" && ac.sonando)) { conversa = false; return; }
     speak(data.text);
   } catch (e) {
     history.pop();
@@ -2918,6 +2943,9 @@ async function start() {
     azureVoice = !!s.voz;
     colaEnviar();
     cargarAverias(new URLSearchParams(location.search).has("averias"));
+    $("ceoSpotify").classList.toggle("hidden", !s.spotify);
+    const qs = new URLSearchParams(location.search).get("spotify");
+    if (qs) { window.history.replaceState(null, "", "/"); addMessage("assistant", qs === "ok" ? "🎵 Spotify conectado. Solo tú lo puedes usar. Prueba: «pon a Estopa» o «pon una lista de rock». Ten la app de Spotify abierta en el móvil." : qs === "cancelado" ? "🎵 Has cancelado la conexión de Spotify." : "⚠️ No se ha podido conectar Spotify (" + qs + "). Vuelve a probar desde 👑 → Mi Spotify.", { error: qs !== "ok" && qs !== "cancelado" }); }
     const qc = new URLSearchParams(location.search).get("correo");
     if (qc) {
       window.history.replaceState(null, "", "/");

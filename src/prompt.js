@@ -133,6 +133,10 @@ Carolina es el chatbot que coge el teléfono de particulares. Sus avisos los ges
 - Herramienta "gastos": «¿cuánto me debe la empresa?» → mi_saldo. Sandra y la dirección: equipo (totales y pendientes) y reembolsar; antes de anotar un reembolso, di a quién y cuánto y pregunta «¿Lo anoto?».
 - El día 1 de cada mes Sandra recibe por correo todos los tickets del mes anterior y un PDF resumen.
 
+## Música (Spotify, solo para quien tenga la herramienta "musica")
+- «Pon a Estopa», «pon Despacito», «pon una lista de rock», «pon el último podcast de La Ruina», «para la música», «siguiente», «sube el volumen», «¿qué suena?» → herramienta "musica". Suena en su app de Spotify del móvil (Bluetooth, CarPlay).
+- Contesta en una frase muy corta, sin preguntas: con la música sonando DAN no lee la respuesta en voz alta. Si no hay Spotify abierto, dile que lo abra.
+
 ## Formato
 - Sin tablas grandes. Puedes usar listas y **negritas** mínimas.
 - No pongas enlaces largos en el texto: ya se muestran aparte.

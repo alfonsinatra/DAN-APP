@@ -24,6 +24,7 @@ import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, u
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
+import { TOOL_MUSICA, musicaTool, puedeSpotify, spotifyConfigurado, conectado as spotifyConectado, urlConectar as urlSpotify, callbackSpotify, desconectar as desconectarSpotify, reanudar as reanudarSpotify } from "./spotify.js";
 import { TOOL_GASTOS, gastosTool, misGastos, leerTicket, subirTicket, anularTicket, archivoTicket, equipoGastos, reembolsar as reembolsarGasto, informeGastos, cronGastos, pdfGastos } from "./gastos.js";
 import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
 import { conPersonal, sesionValida, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
@@ -72,6 +73,8 @@ export default {
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     // Vuelta del inicio de sesión de Microsoft (conectar el correo del administrador)
     if (url.pathname === "/oauth/ms") return callbackMs(request, env);
+    // Vuelta de Spotify (solo Alfonso conecta su cuenta)
+    if (url.pathname === "/oauth/spotify") return callbackSpotify(request, env);
     // Encuesta de satisfacción (pública, para el cliente) y enlace corto a las reseñas de Google
     const mEnc = url.pathname.match(/^\/e\/([a-f0-9]{12})\/?$/);
     if (mEnc) return paginaEncuesta(request, env, ctx, mEnc[1]);
@@ -84,7 +87,7 @@ export default {
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
       if (url.pathname === "/api/status") {
         const pref = env.DAN_KV ? await env.DAN_KV.get(`pref:${user.toLowerCase()}`, "json").catch(() => null) : null;
-        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), barra: pref?.barra || null, idioma: IDIOMAS[pref?.idioma] ? pref.idioma : "es" });
+        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), spotify: puedeSpotify(env, user), barra: pref?.barra || null, idioma: IDIOMAS[pref?.idioma] ? pref.idioma : "es" });
       }
       // Preferencias de la persona (su barra de accesos), guardadas en su perfil para todos sus dispositivos
       if (url.pathname === "/api/prefs") {
@@ -150,6 +153,15 @@ export default {
         const b = await request.json().catch(() => ({}));
         const out = await anularAveria(env, String(b.id || ""), b.motivo, user).catch((e) => ({ error: e.message }));
         return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+      }
+      // 🎵 Spotify: solo los usuarios de SPOTIFY_USUARIOS (por defecto, Alfonso), cada uno su cuenta
+      if (url.pathname.startsWith("/api/spotify/")) {
+        if (!env.DAN_KV || !puedeSpotify(env, user)) return json({ error: "No disponible para tu usuario" }, 403);
+        if (url.pathname === "/api/spotify/estado") return json({ configurado: spotifyConfigurado(env), conectado: await spotifyConectado(env, user) });
+        if (url.pathname === "/api/spotify/conectar") { const r = await urlSpotify(env, user, url.origin); return json(r, r.error ? 400 : 200); }
+        if (url.pathname === "/api/spotify/desconectar") return json(await desconectarSpotify(env, user));
+        if (url.pathname === "/api/spotify/reanudar") return json(await reanudarSpotify(env, user));
+        return json({ error: "Ruta no encontrada" }, 404);
       }
       // Correo de Microsoft 365: solo el administrador y solo sus propias cuentas
       if (url.pathname.startsWith("/api/correo/")) {
@@ -486,6 +498,7 @@ async function chat(request, env, user, ctx) {
         ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
         ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
         ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_GASTOS] : []),
+        ...(env.DAN_KV && puedeSpotify(env, user) && spotifyConfigurado(env) ? [TOOL_MUSICA] : []),
         ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
@@ -554,6 +567,12 @@ async function chat(request, env, user, ctx) {
       }
       if (block.name === TOOL_PERSONAL.name) {
         const out = await personalTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_MUSICA.name) {
+        const out = await musicaTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        if (out.accion) acciones.push(out.accion);
         results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
