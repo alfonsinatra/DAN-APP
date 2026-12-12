@@ -1,5 +1,5 @@
 // Service worker de DAN: guarda la app para que abra rápido. Las consultas (/api) siempre van a internet.
-const CACHE = "dan-v31";
+const CACHE = "dan-v32";
 const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/core.webp", "/fondo.webp", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -10,7 +10,7 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || /^\/(e|r)\//.test(url.pathname)) return;
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || /^\/(e|r|oauth)\//.test(url.pathname)) return;
   // Primero internet (para tener siempre la última versión); si no hay conexión, la copia guardada
   e.respondWith(
     fetch(e.request)

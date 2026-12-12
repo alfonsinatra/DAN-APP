@@ -397,6 +397,18 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
   if (a === "leads") return abrirLeads();
+  if (a === "correo" || a === "correo_conectar") {
+    try {
+      const st = await api("/api/correo/estado", {});
+      if (!st.configurado) return addMessage("assistant", "📧 Para leer tu correo falta registrar DAN en Microsoft (MS_CLIENT_ID, MS_CLIENT_SECRET y MS_TENANT en Cloudflare). Te he dejado los pasos en el chat del proyecto.", { error: true });
+      if (a === "correo_conectar" || !st.cuentas.length) {
+        if (st.cuentas.length) addMessage("assistant", `📧 Ya tienes conectado: ${st.cuentas.join(", ")}. Te llevo a Microsoft para añadir otra cuenta…`);
+        const r = await api("/api/correo/conectar", {});
+        location.href = r.url; return;
+      }
+      return send("¿Hay algo importante en mi correo? Resúmeme lo de las últimas 24 horas.");
+    } catch (err) { return addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+  }
   if (a === "presupuestos" || a === "equipo") {
     releaseMic();
     $("statsPanel").classList.remove("hidden");
@@ -1693,6 +1705,11 @@ async function start() {
     azureVoice = !!s.voz;
     colaEnviar();
     cargarAverias(new URLSearchParams(location.search).has("averias"));
+    const qc = new URLSearchParams(location.search).get("correo");
+    if (qc) {
+      window.history.replaceState(null, "", "/");
+      addMessage("assistant", qc === "ok" ? "📧 Correo conectado. Solo tú lo puedes consultar. Pregúntame cuando quieras: «¿hay algo importante en el correo?». Los avisos del chatbot los leeré de ahí, sin reenvíos." : qc === "cancelado" ? "📧 Has cancelado la conexión del correo." : "⚠️ No se ha podido conectar el correo (" + qc + "). Vuelve a probar desde 👑 → Conectar mi correo.", { error: qc !== "ok" && qc !== "cancelado" });
+    }
     if (new URLSearchParams(location.search).has("leads") && s.admin) { abrirLeads(); window.history.replaceState(null, "", "/"); }
     if (new URLSearchParams(location.search).has("averias")) { $("averiasPanel").classList.remove("hidden"); window.history.replaceState(null, "", "/"); }
     renovarPush();

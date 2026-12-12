@@ -9,7 +9,7 @@ keep_vars = true
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/e/*", "/r/*"]
+run_worker_first = ["/api/*", "/e/*", "/r/*", "/oauth/*"]
 
 [vars]
 # Región de Azure Speech (cámbiala si creas el recurso en otra región)
@@ -52,6 +52,10 @@ binding = "DAN_KV"
 #   TECNICOS           -> lista de técnicos y códigos, ej:  Alfonso:1234, Mireya:5678
 #   TRELLO_KEY         -> clave del API de Trello (averías)
 #   TRELLO_TOKEN       -> token de Trello de la cuenta que ve el tablero de averías
+#   MS_CLIENT_ID       -> correo de Microsoft 365 del administrador (solo lectura): id de la app registrada en Entra ID
+#   MS_CLIENT_SECRET   -> valor del secreto de esa app (caduca: renovarlo antes de la fecha)
+#   MS_TENANT          -> id del directorio (inquilino) de dotics.es
+#   CORREO_BUZONES     -> (opcional, variable) buzones compartidos que también se leen, ej. adm@dotics.es
 
 # Registros de errores visibles en Cloudflare (Workers > dan-app > Logs)
 [observability]

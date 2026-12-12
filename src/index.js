@@ -20,6 +20,7 @@ import { anularAveria, resumenAverias } from "./trello.js";
 import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
 import { leadsNuevos, listaLeads, cambiarEstadoLead } from "./leads.js";
+import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
@@ -52,6 +53,8 @@ export default {
     const url = new URL(request.url);
     // Verificación de la app Android (pantalla completa sin barra del navegador)
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
+    // Vuelta del inicio de sesión de Microsoft (conectar el correo del administrador)
+    if (url.pathname === "/oauth/ms") return callbackMs(request, env);
     // Encuesta de satisfacción (pública, para el cliente) y enlace corto a las reseñas de Google
     const mEnc = url.pathname.match(/^\/e\/([a-f0-9]{12})\/?$/);
     if (mEnc) return paginaEncuesta(request, env, ctx, mEnc[1]);
@@ -94,6 +97,7 @@ export default {
       if (url.pathname === "/api/agenda") {
         const admin = esAdmin(env, user);
         const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
+        if (admin) avisos.push(...(await avisosCorreo(env, user).catch(() => [])));
         return json({ ...ag, recordatorios, avisos });
       }
       if (url.pathname === "/api/averias") {
@@ -112,6 +116,13 @@ export default {
         const b = await request.json().catch(() => ({}));
         const out = await anularAveria(env, String(b.id || ""), b.motivo, user).catch((e) => ({ error: e.message }));
         return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+      }
+      // Correo de Microsoft 365: solo el administrador y solo sus propias cuentas
+      if (url.pathname.startsWith("/api/correo/")) {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        if (url.pathname === "/api/correo/estado") return json({ configurado: correoConfigurado(env), cuentas: (await cuentasCorreo(env, user)).map((c) => c.email), extra: env.CORREO_BUZONES || "" });
+        if (url.pathname === "/api/correo/conectar") { const r = await urlConectar(env, user, url.origin); return json(r, r.error ? 400 : 200); }
+        if (url.pathname === "/api/correo/desconectar") return json(await desconectar(env, user, (await request.json().catch(() => ({}))).email));
       }
       if (url.pathname === "/api/leads") {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
@@ -305,6 +316,7 @@ async function chat(request, env, user, ctx) {
         TOOL_MANUAL,
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
+        ...(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length ? [TOOL_CORREO] : []),
       ],
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -364,6 +376,11 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_CORREO.name) {
+        const out = esAdmin(env, user) ? await correoTool(env, block.input, user).catch((e) => ({ error: "No he podido leer el correo: " + e?.message })) : { error: "El correo solo lo puede leer el administrador." };
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name === TOOL_HISTORIAL.name) {

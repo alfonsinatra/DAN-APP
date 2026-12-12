@@ -9,6 +9,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { crearAveria, trelloConfigurado } from "./trello.js";
 import { enviarPush } from "./push.js";
 import { telWhatsApp } from "./encuesta.js";
+import { correosDe } from "./correo.js";
 
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -120,9 +121,15 @@ async function script(env, body) {
   return r.json();
 }
 export async function leadsNuevos(env) {
-  if (!env.DRIVE_WEBHOOK_URL || !env.DRIVE_TOKEN || !env.DAN_KV || env.LEADS === "off") return [];
-  const d = await script(env, { tipo: "leads", remitente: env.LEADS_REMITENTE || "uaeup2019@gmail.com", asunto: env.LEADS_ASUNTO || "Aviso de Mensaje" }).catch(() => null);
+  if (!env.DAN_KV || env.LEADS === "off") return [];
+  const remitente = env.LEADS_REMITENTE || "uaeup2019@gmail.com";
+  // 1.º el correo de Microsoft conectado por el administrador (sin reenvíos); si no, el script de Google
+  let d = null, viaMs = false;
+  const ms = await correosDe(env, remitente).catch(() => null);
+  if (ms) { d = { ok: true, mensajes: ms }; viaMs = true; }
+  else if (env.DRIVE_WEBHOOK_URL && env.DRIVE_TOKEN) d = await script(env, { tipo: "leads", remitente, asunto: env.LEADS_ASUNTO || "Aviso de Mensaje" }).catch(() => null);
   if (!d?.ok) return [];
+  d.mensajes = (d.mensajes || []).filter((x) => /aviso de mensaje|lead/i.test(x.asunto + " " + x.texto.slice(0, 200)));
   const vistos = await env.DAN_KV.get("leads:vistos", "json").catch(() => null);
   const primera = !vistos;
   const set = new Set(vistos || []);
@@ -134,7 +141,7 @@ export async function leadsNuevos(env) {
   }
   if (hechos.length || primera) {
     await env.DAN_KV.put("leads:vistos", JSON.stringify([...set].slice(-500)));
-    if ((d.mensajes || []).length) await script(env, { tipo: "leads_ok", ids: (d.mensajes || []).map((x) => x.id) }).catch(() => {});
+    if (!viaMs && (d.mensajes || []).length) await script(env, { tipo: "leads_ok", ids: (d.mensajes || []).map((x) => x.id) }).catch(() => {});
   }
   await aviso24h(env).catch(() => {});
   return hechos;
