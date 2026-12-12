@@ -42,10 +42,14 @@ export async function estructura(env, forzar = false) {
   const tab = tableros.find((b) => contiene(b.name, lista(env.TRELLO_TABLERO, ["AVER"])));
   if (!tab) return { ok: false, motivo: `No encuentro el tablero de averías en Trello. Tableros que veo: ${tableros.map((b) => b.name).join(", ") || "ninguno"}. Dime cuál es.`, tableros: tableros.map((b) => b.name) };
   const listas = await t(env, `/boards/${tab.id}/lists`, { params: { fields: "name,closed", filter: "open" } });
-  const pend = listas.filter((l) => contiene(l.name, lista(env.TRELLO_LISTAS_PENDIENTES, ["PENDIENTE", "NUEVA", "AVER"])));
+  // Pendientes: las que diga TRELLO_LISTAS_PENDIENTES; si no, las que se llamen PENDIENTE / NUEVA / SIN ASIGNAR
+  // y, si no hay, las de AVERÍAS. Nunca las de subcontratadas salvo que se pongan a mano.
+  const excluir = (l) => !env.TRELLO_LISTAS_PENDIENTES && contiene(l.name, ["SUBCONTRAT", "SUBCONTRATA", "EXTERN"]);
+  let pend = listas.filter((l) => !excluir(l) && contiene(l.name, lista(env.TRELLO_LISTAS_PENDIENTES, ["PENDIENTE", "NUEVA", "SIN ASIGNAR", "POR ASIGNAR"])));
+  if (!pend.length && !env.TRELLO_LISTAS_PENDIENTES) pend = listas.filter((l) => !excluir(l) && contiene(l.name, ["AVER", "AVISO"]));
   const curso = listas.find((l) => contiene(l.name, lista(env.TRELLO_LISTA_EN_CURSO, ["CURSO", "ASIGNAD", "PROCESO", "CAMINO"])));
   const hechas = listas.find((l) => contiene(l.name, lista(env.TRELLO_LISTA_HECHAS, ["HECH", "TERMINAD", "FINALIZ", "RESUELT"])));
-  const pendientes = (pend.length ? pend : listas.slice(0, 1)).filter((l) => l.id !== curso?.id && l.id !== hechas?.id);
+  const pendientes = (pend.length ? pend : listas.filter((l) => !excluir(l)).slice(0, 1)).filter((l) => l.id !== curso?.id && l.id !== hechas?.id);
   const out = { ok: true, tablero: { id: tab.id, nombre: tab.name }, pendientes: pendientes.map((l) => ({ id: l.id, nombre: l.name })),
     en_curso: curso ? { id: curso.id, nombre: curso.name } : null, hechas: hechas ? { id: hechas.id, nombre: hechas.name } : null,
     todas: listas.map((l) => l.name) };
