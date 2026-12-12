@@ -64,11 +64,14 @@ export async function saldo(env, user, anio) {
     const mias = sols.filter((s) => s.tipo === t.id);
     const suma = (l) => +l.reduce((a, s) => a + (t.unidad === "horas" ? s.horas || 0 : s.dias || 0), 0).toFixed(2);
     const aprob = mias.filter((s) => s.estado === "aprobada");
-    const cupo = t.cupo === "persona" ? (p.vacaciones ?? vacDefecto(env)) + (p.arrastre || 0) : t.cupo == null ? null : (p.extra?.[t.id] ?? t.cupo);
+    const vac = t.cupo === "persona";
+    const cupo = vac ? (p.vacaciones ?? vacDefecto(env)) + (p.arrastre || 0) : t.cupo == null ? null : (p.extra?.[t.id] ?? t.cupo);
+    const previos = vac ? p.previos || 0 : 0; // días ya disfrutados antes de usar DAN (ajuste de RR. HH.)
+    const aprobados = +(suma(aprob) + previos).toFixed(2);
     return {
-      id: t.id, nombre: t.nombre, unidad: t.unidad, cupo, arrastre: t.cupo === "persona" ? p.arrastre || 0 : undefined,
-      aprobados: suma(aprob), disfrutados: suma(aprob.filter((s) => (s.hasta || s.fecha) < hoy)), pendientes: suma(mias.filter((s) => s.estado === "pendiente")),
-      disponibles: cupo == null ? null : +(cupo - suma(aprob)).toFixed(2),
+      id: t.id, nombre: t.nombre, unidad: t.unidad, cupo, arrastre: vac ? p.arrastre || 0 : undefined, previos: vac ? previos : undefined,
+      aprobados, disfrutados: +(suma(aprob.filter((s) => (s.hasta || s.fecha) < hoy)) + previos).toFixed(2), pendientes: suma(mias.filter((s) => s.estado === "pendiente")),
+      disponibles: cupo == null ? null : +(cupo - aprobados).toFixed(2),
     };
   });
   return { user: n, anio, tipos };
@@ -232,7 +235,7 @@ export async function equipo(env, mes) {
     if (quien.length) dias.push({ fecha: f, laborable: esLaborable(env, f), quien, solape: new Set(quien.map((q) => q.user)).size > 1 });
   }
   const saldos = [];
-  for (const n of empleados(env)) { const s = await saldo(env, n, mes.slice(0, 4)); const v = s.tipos.find((t) => t.id === "vacaciones"); saldos.push({ user: n, cupo: v.cupo, arrastre: v.arrastre, aprobados: v.aprobados, pendientes: v.pendientes, disponibles: v.disponibles }); }
+  for (const n of empleados(env)) { const s = await saldo(env, n, mes.slice(0, 4)); const v = s.tipos.find((t) => t.id === "vacaciones"); saldos.push({ user: n, cupo: v.cupo, arrastre: v.arrastre, previos: v.previos, aprobados: v.aprobados, pendientes: v.pendientes, disponibles: v.disponibles }); }
   return { mes, dias, saldos };
 }
 export async function avisosRRHH(env) {
@@ -255,16 +258,37 @@ export async function ajustes(env, user, b = {}) {
       if (!tipos.some((t) => t.id === "vacaciones")) tipos.unshift(TIPOS_DEFECTO[0]);
       cfg.tipos = tipos;
     }
+    const cambios = [];
     if (b.personas && typeof b.personas === "object") {
       cfg.personas[anio] = cfg.personas[anio] || {};
+      const num = (x, min, max) => { const v = parseFloat(String(x ?? "").replace(",", ".")); return Number.isFinite(v) ? Math.max(min, Math.min(max, Math.round(v * 2) / 2)) : 0; };
       for (const [n0, v] of Object.entries(b.personas)) {
         const n = nombreReal(env, n0); if (!n) continue;
-        cfg.personas[anio][n] = { vacaciones: Math.max(0, parseFloat(v.vacaciones) || 0), arrastre: Math.max(0, parseFloat(v.arrastre) || 0) };
+        const antes = cfg.personas[anio][n] || {};
+        const nuevo = { ...antes, vacaciones: num(v.vacaciones, 0, 60), arrastre: num(v.arrastre, -60, 60), previos: num(v.previos, 0, 60) };
+        const viejo = { vacaciones: antes.vacaciones ?? vacDefecto(env), arrastre: antes.arrastre || 0, previos: antes.previos || 0 };
+        for (const k of ["vacaciones", "arrastre", "previos"]) if (nuevo[k] !== viejo[k]) cambios.push({ persona: n, campo: k, antes: viejo[k], despues: nuevo[k] });
+        cfg.personas[anio][n] = nuevo;
       }
     }
+    const motivo = String(b.motivo || "").trim().slice(0, 200);
+    if (cambios.length && !motivo) return { error: "Pon el motivo del cambio de días (queda registrado)." };
     await env.DAN_KV.put("rrhh:config", JSON.stringify(cfg));
+    if (cambios.length) {
+      const log = (await env.DAN_KV.get("rrhh:ajustes:log", "json")) || [];
+      const cuando = new Date().toISOString();
+      for (const c of cambios) log.push({ cuando, por: nombreReal(env, user) || user, anio, ...c, motivo });
+      await env.DAN_KV.put("rrhh:ajustes:log", JSON.stringify(log.slice(-300)));
+    }
   }
-  return { resultado: { anio, tipos: cfg.tipos, personas: empleados(env).map((n) => ({ user: n, vacaciones: cfg.personas[anio]?.[n]?.vacaciones ?? vacDefecto(env), arrastre: cfg.personas[anio]?.[n]?.arrastre || 0 })), por_defecto: vacDefecto(env) } };
+  const personas = [];
+  for (const n of empleados(env)) {
+    const p = cfg.personas[anio]?.[n] || {};
+    const v = (await saldo(env, n, anio)).tipos?.find((t) => t.id === "vacaciones") || {};
+    personas.push({ user: n, vacaciones: p.vacaciones ?? vacDefecto(env), arrastre: p.arrastre || 0, previos: p.previos || 0, aprobados_dan: +((v.aprobados || 0) - (p.previos || 0)).toFixed(2), pendientes: v.pendientes || 0, quedan: v.disponibles });
+  }
+  const historial = ((await env.DAN_KV.get("rrhh:ajustes:log", "json")) || []).filter((x) => x.anio === anio).slice(-40).reverse();
+  return { resultado: { anio, tipos: cfg.tipos, personas, historial, por_defecto: vacDefecto(env) } };
 }
 
 // ---------- Herramienta de voz ----------
