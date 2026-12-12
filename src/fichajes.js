@@ -114,8 +114,14 @@ export function calcular(env, doc) {
       else d.incidencias.push("Salida sin entrada a las " + horaTxt(f.efectiva));
     }
     if (abierta) d.abierta = abierta;
-    // Horas extra: lo que pasa de la jornada, sin contar unos pocos minutos (FICHAJE_EXTRA_MIN, por defecto 15)
-    const sobra = d.minutos - Math.round(h.horasDia * 60);
+    // Horas extra (regla de Alfonso): solo lo trabajado DESPUÉS de la hora de salida del horario (16:00).
+    // Entrar antes no cuenta. En fin de semana o festivo cuenta todo. Menos de FICHAJE_EXTRA_MIN (15 min) no cuenta.
+    const finJornada = fechaHoraMadrid(d.fecha, txtHM(h.salida)).getTime();
+    const laborable = esLaborable(env, d.fecha);
+    const sobra = d.tramos.reduce((acc, tr) => {
+      const ini = new Date(tr.entrada.efectiva).getTime(), fin = new Date(tr.salida.efectiva).getTime();
+      return acc + (laborable ? Math.max(0, Math.round((fin - Math.max(ini, finJornada)) / 60000)) : tr.min);
+    }, 0);
     d.extra = sobra >= (parseInt(env.FICHAJE_EXTRA_MIN, 10) || 15) ? sobra : 0;
     for (const f of d.fichajes) {
       if (f.origen === "auto" && !f.correcciones.length) d.incidencias.push("Salida automática (horario)");
