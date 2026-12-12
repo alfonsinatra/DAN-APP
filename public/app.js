@@ -858,6 +858,24 @@ async function aceptar(id, minutos) {
     cargarAverias();
   } catch (err) { $("averiasMsg").textContent = "⚠️ " + err.message; cargarAverias(true); }
 }
+// Borrador de correo del administrador: no sale nada hasta que pulsa Enviar (o dice "envíalo")
+function tarjetaBorrador(b) {
+  const e = escapeHtml;
+  const box = document.createElement("div");
+  box.className = "borrador-correo";
+  box.innerHTML = `<div class="bc-tit">✉️ Borrador · NO enviado</div>
+    <div class="small">De: ${e(b.desde)}${b.responder_a_id ? " · respuesta" : ""}</div>${b.para.length ? `<div class="small">Para: ${e(b.para.join(", "))}${b.cc.length ? " · CC: " + e(b.cc.join(", ")) : ""}</div>` : ""}
+    ${b.asunto ? `<div><b>${e(b.asunto)}</b></div>` : ""}<div class="bc-texto">${e(b.texto).replace(/\n/g, "<br>")}</div>
+    <div class="av-acc"><button class="btn bc-enviar">📤 Enviar</button><button class="btn bc-no">Descartar</button></div><div class="small bc-msg"></div>`;
+  const msg = box.querySelector(".bc-msg");
+  box.querySelector(".bc-enviar").onclick = async () => {
+    msg.textContent = "Enviando…";
+    try { const r = await api("/api/correo/enviar", { id: b.id }); box.querySelector(".av-acc").remove(); box.querySelector(".bc-tit").textContent = "✅ Enviado desde " + r.desde; msg.textContent = ""; }
+    catch (err) { msg.textContent = "⚠️ " + err.message; }
+  };
+  box.querySelector(".bc-no").onclick = async () => { await api("/api/correo/descartar", { id: b.id }).catch(() => {}); box.querySelector(".av-acc").remove(); box.querySelector(".bc-tit").textContent = "🗑️ Borrador descartado"; };
+  return box;
+}
 function botonWhatsApp(url) {
   const a = document.createElement("a");
   a.className = "btn whatsapp"; a.href = url; a.target = "_blank"; a.rel = "noopener";
@@ -1099,6 +1117,7 @@ async function send(text) {
     store.history = history;
     const divR = addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
     for (const ac of data.acciones || []) {
+      if (ac.tipo === "borrador_correo") divR.insertBefore(tarjetaBorrador(ac.borrador), divR.querySelector(".replay"));
       if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
       if (ac.whatsapp && ac.abrir && store.conduccion) pendienteWhatsApp = ac.whatsapp;
     }

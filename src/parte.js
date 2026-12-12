@@ -1,3 +1,4 @@
+import { enviarEmail, hayCorreo } from "./correo.js";
 // Partes de trabajo: DAN rellena los campos (herramienta), la app añade fotos y firma,
 // y aquí se genera el PDF y se envía por correo a revisión.
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
@@ -251,7 +252,7 @@ export async function finalizarParte(env, body, tecnico) {
   const drive = await guardarEnDrive(env, { tipo: "parte", empresa: p.empresa, nombre: `Parte-${numero}-${p.cliente}.pdf`, pdfB64 });
   const to = (env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
   let correo;
-  if (!env.RESEND_API_KEY || !to.length) correo = "NO enviado: correo no configurado (falta RESEND_API_KEY)";
+  if (!hayCorreo(env) || !to.length) correo = "NO enviado: correo no configurado (falta RESEND_API_KEY)";
   else {
     const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
     const html = `<p><b>Parte de trabajo ${esc(numero)}</b> (${esc(p.empresa)}) enviado por <b>${esc(tecnico)}</b> desde D.A.N.</p>
@@ -260,17 +261,13 @@ Tipo: ${esc(p.tipo_servicio)} · Estado: <b>${esc(p.estado)}</b><br>Técnicos: $
 <p><b>Avería:</b> ${esc(p.averia)}<br><b>Trabajo realizado:</b> ${esc(p.trabajo_realizado)}</p>
 <p>Firmado por el cliente: ${esc(firma.nombre || "(sin nombre)")} · ${esc(fecha)}. Fotos: ${fotos.length}. PDF adjunto.</p>
 ${drive.ok ? `<p>Guardado en Drive: <a href="${esc(drive.url)}">${esc(drive.url)}</a></p>` : ""}`;
-    const r = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const r = await enviarEmail(env, {
         from: env.MAIL_FROM || "DAN <onboarding@resend.dev>",
         to,
         subject: `[PARTE] ${numero} · ${p.cliente} · ${p.estado}`,
         html,
         attachments: [{ filename: `Parte-${numero}.pdf`, content: pdfB64 }],
-      }),
-    });
+      });
     if (r.ok) correo = `Enviado a ${to.join(", ")}`;
     else { console.error("Resend parte", r.status, await r.text().catch(() => "")); correo = `NO enviado: el servicio de correo respondió ${r.status}`; }
   }

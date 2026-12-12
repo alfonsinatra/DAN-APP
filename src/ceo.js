@@ -1,3 +1,4 @@
+import { enviarEmail, hayCorreo } from "./correo.js";
 // Funciones de administrador (CEO): registro de presupuestos y partes, embudo de presupuestos,
 // horas por técnico, preguntas libres sobre la empresa, avisos, mapa del equipo y resumen semanal.
 // Todo solo para el administrador (ADMINS). Se guarda en DAN_KV por meses: reg:pres:AAAA-MM y reg:parte:AAAA-MM.
@@ -267,7 +268,7 @@ export async function equipo(env) {
 
 export async function resumenSemanal(env) {
   const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!env.RESEND_API_KEY || !to.length || !env.DAN_KV) return { ok: false };
+  if (!hayCorreo(env) || !to.length || !env.DAN_KV) return { ok: false };
   const hoy = hoyMadrid();
   const hace7 = new Date(Date.now() - 7 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ });
   const [st, emb, horas] = await Promise.all([resumen(env, 7), embudo(env, hace7, hoy), horasTecnicos(env, hace7, hoy)]);
@@ -283,11 +284,7 @@ ${pendTodos.pendientes_mas_de_7_dias.length ? `<table border="1" cellspacing="0"
 <h3>Horas por técnico (según partes)</h3>
 ${horas.por_tecnico.length ? `<table border="1" cellspacing="0" style="border-collapse:collapse">${horas.por_tecnico.map((t) => `<tr><td ${td}>${esc(t.tecnico)}</td><td ${td} align="right">${t.horas} h</td><td ${td}>${t.partes} partes</td></tr>`).join("")}</table>` : "<p>Sin partes esta semana.</p>"}
 <h3>Uso por persona</h3><p>${st.usuarios.map((u) => `${esc(u.nombre)}: ${u.consultas}`).join(" · ") || "-"}</p></div>`;
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Resumen semanal · ${hoy}`, html }),
-  });
+  const r = await enviarEmail(env, { from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Resumen semanal · ${hoy}`, html });
   return { ok: r.ok };
 }
 
@@ -329,7 +326,7 @@ async function reclamarUno(env, numero) {
 // Cron diario: aviso al administrador de los pendientes de más de RECLAMAR_DIAS días (repite cada 7 días como mucho)
 export async function avisoReclamar(env) {
   const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!env.DAN_KV || !env.RESEND_API_KEY || !to.length) return { ok: false };
+  if (!env.DAN_KV || !hayCorreo(env) || !to.length) return { ok: false };
   const hoy = hoyMadrid();
   const dias = Number(env.RECLAMAR_DIAS) || 10;
   const desde = new Date(Date.now() - 120 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -352,11 +349,7 @@ export async function avisoReclamar(env) {
     const mail = p.email ? `<a href="mailto:${esc(p.email)}?subject=${encodeURIComponent("Presupuesto " + p.numero)}&body=${encodeURIComponent(t)}">Escribir correo</a>` : "";
     return `<li><b>${esc(p.numero)}</b> · ${esc(p.cliente)} · ${esc(eur(p.base_c))} € · hace ${diasEntre(p.fecha, hoy)} días ${mail}</li>`;
   }).join("");
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] ${out.length} presupuesto${out.length > 1 ? "s" : ""} para reclamar`,
-      html: `<div style="font-family:Arial;font-size:14px"><p>Presupuestos sin respuesta desde hace más de ${dias} días:</p><ul>${filas}</ul><p>En la app (👑 → Presupuestos y margen) el botón <b>Reclamar</b> abre el mensaje ya escrito. Cuando te contesten, márcalo como aceptado o rechazado.</p></div>` }),
-  });
+  const r = await enviarEmail(env, { from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] ${out.length} presupuesto${out.length > 1 ? "s" : ""} para reclamar`,
+      html: `<div style="font-family:Arial;font-size:14px"><p>Presupuestos sin respuesta desde hace más de ${dias} días:</p><ul>${filas}</ul><p>En la app (👑 → Presupuestos y margen) el botón <b>Reclamar</b> abre el mensaje ya escrito. Cuando te contesten, márcalo como aceptado o rechazado.</p></div>` });
   return { ok: r.ok, n: out.length };
 }

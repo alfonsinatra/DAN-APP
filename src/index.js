@@ -20,7 +20,7 @@ import { anularAveria, resumenAverias } from "./trello.js";
 import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
 import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, esEquipoCarolina, avisosLeads, TOOL_CAROLINA, carolinaTool } from "./leads.js";
-import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo } from "./correo.js";
+import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo, enviarBorrador, descartarBorrador } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
@@ -123,6 +123,8 @@ export default {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         if (url.pathname === "/api/correo/estado") return json({ configurado: correoConfigurado(env), cuentas: (await cuentasCorreo(env, user)).map((c) => c.email), extra: env.CORREO_BUZONES || "" });
         if (url.pathname === "/api/correo/conectar") { const r = await urlConectar(env, user, url.origin); return json(r, r.error ? 400 : 200); }
+        if (url.pathname === "/api/correo/enviar" && request.method === "POST") { const out = await enviarBorrador(env, user, (await request.json().catch(() => ({}))).id).catch((e) => ({ error: e.message })); return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200); }
+        if (url.pathname === "/api/correo/descartar" && request.method === "POST") return json(await descartarBorrador(env, user, (await request.json().catch(() => ({}))).id));
         if (url.pathname === "/api/correo/desconectar") return json(await desconectar(env, user, (await request.json().catch(() => ({}))).email));
       }
       // Carolina: el equipo (Julián, Mireya, Cristina) gestiona los avisos; el administrador ve las estadísticas
@@ -253,6 +255,7 @@ const SIMPLE = /^\s*(hola|buenas|buenos d[ií]as|buenas tardes|buenas noches|qu[
 
 async function chat(request, env, user, ctx) {
   if (!env.ANTHROPIC_API_KEY) return json({ error: "Falta la clave ANTHROPIC_API_KEY en Cloudflare." }, 500);
+  const inicio = Date.now();
   const body = await request.json().catch(() => null);
   if (!body || !Array.isArray(body.messages) || !body.messages.length) return json({ error: "Mensaje vacío" }, 400);
 
@@ -391,7 +394,11 @@ async function chat(request, env, user, ctx) {
         continue;
       }
       if (block.name === TOOL_CORREO.name) {
-        const out = esAdmin(env, user) ? await correoTool(env, block.input, user).catch((e) => ({ error: "No he podido leer el correo: " + e?.message })) : { error: "El correo solo lo puede leer el administrador." };
+        const ultimo = [...body.messages].reverse().find((m) => m.role === "user");
+        const ultimoMensaje = typeof ultimo?.content === "string" ? ultimo.content : (ultimo?.content || []).filter((b) => b.type === "text").map((b) => b.text).join(" ");
+        const out = esAdmin(env, user) ? await correoTool(env, block.input, user, { inicio, ultimoMensaje }).catch((e) => ({ error: "No he podido usar el correo: " + e?.message })) : { error: "El correo solo lo puede usar el administrador." };
+        if (!out.error && block.input?.accion === "borrador") acciones.push({ tipo: "borrador_correo", borrador: out.resultado.borrador });
+        if (!out.error && block.input?.accion === "enviar") acciones.push({ tipo: "correo_enviado", ...out.resultado });
         results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }

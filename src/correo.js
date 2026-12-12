@@ -1,10 +1,10 @@
-// Correo de Microsoft 365 del administrador (solo lectura, Microsoft Graph).
+// Correo de Microsoft 365 del administrador (Microsoft Graph). Leer, y enviar SOLO con borrador y confirmación.
 // Solo lo ve quien conectó su cuenta (las credenciales se guardan con su nombre de usuario de DAN) y
-// solo si es administrador. DAN nunca envía, borra ni mueve correos: el permiso es Mail.Read.
+// solo si es administrador. DAN nunca borra ni mueve correos, y nunca envía sin que él lo confirme.
 // Secretos/vars en Cloudflare: MS_CLIENT_ID, MS_CLIENT_SECRET, MS_TENANT (id del directorio o "organizations"),
 // CORREO_BUZONES (opcional, buzones compartidos extra, ej. "adm@dotics.es").
 // KV: ms:cuentas:<USUARIO> = [{ email, refresh }], ms:at:<USUARIO>:<email> = token de acceso (55 min), ms:state:<x>.
-const SCOPES = "offline_access User.Read Mail.Read Mail.Read.Shared";
+const SCOPES = "offline_access User.Read Mail.Read Mail.Read.Shared Mail.Send Mail.Send.Shared";
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().trim();
 const tenant = (env) => env.MS_TENANT || "organizations";
 export const correoConfigurado = (env) => !!(env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.DAN_KV);
@@ -117,23 +117,30 @@ export async function mensajesRecientes(env, user, { horas = 24, soloNoLeidos = 
 // ---------- Herramienta de DAN (solo administrador con cuenta conectada) ----------
 export const TOOL_CORREO = {
   name: "correo",
-  description: "Lee el correo de Microsoft 365 del administrador (solo lectura: nunca envía, borra ni mueve nada). " +
-    "resumen: correos recibidos en las últimas 'horas' (24 por defecto) para decirle qué es importante. buscar: busca por texto (cliente, asunto, remitente). leer: abre uno (id y buzon de la lista) para ver el texto completo.",
+  description: "Correo de Microsoft 365 del administrador. Nunca borra ni mueve nada. " +
+    "resumen: correos recibidos en las últimas 'horas' (24 por defecto) para decirle qué es importante. buscar: busca por texto (cliente, asunto, remitente). leer: abre uno (id y buzon de la lista) para ver el texto completo. " +
+    "borrador: PREPARA un correo nuevo o una respuesta (responder_a_id) desde su cuenta o desde otro buzón suyo (desde, ej. adm@dotics.es); NO lo envía. " +
+    "enviar: envía un borrador (borrador_id) SOLO si en su último mensaje te ha dicho expresamente que lo envíes ('envíalo', 'sí, mándalo'). Si no, no lo uses: él también puede pulsar Enviar en la tarjeta.",
   input_schema: {
     type: "object",
     required: ["accion"],
     properties: {
-      accion: { type: "string", enum: ["resumen", "buscar", "leer"] },
+      accion: { type: "string", enum: ["resumen", "buscar", "leer", "borrador", "enviar"] },
+      para: { type: "string", description: "borrador: direcciones de correo separadas por comas (solo las que él diga o las que salen en un correo leído)." },
+      cc: { type: "string" }, asunto: { type: "string" },
+      desde: { type: "string", description: "borrador: buzón desde el que sale (por defecto su cuenta). Ej. adm@dotics.es." },
+      responder_a_id: { type: "string", description: "borrador: id del correo al que se responde (de la lista)." },
+      borrador_id: { type: "string", description: "enviar: id del borrador." },
       horas: { type: "number", description: "resumen: cuántas horas hacia atrás (24 por defecto, máx. 168)." },
       solo_no_leidos: { type: "boolean", description: "resumen: solo los no leídos." },
-      texto: { type: "string", description: "buscar: texto a buscar." },
+      texto: { type: "string", description: "buscar: texto a buscar. borrador: cuerpo del correo." },
       id: { type: "string", description: "leer: id del correo." },
       buzon: { type: "string", description: "leer: buzón del correo (viene en la lista)." },
     },
   },
 };
 
-export async function correoTool(env, input, user) {
+export async function correoTool(env, input, user, ctx = {}) {
   const cs = await cuentas(env, user);
   if (!cs.length) return { error: "No hay ningún correo conectado. Se conecta desde 👑 → Conectar mi correo." };
   const acc = input?.accion;
@@ -151,6 +158,14 @@ export async function correoTool(env, input, user) {
       try { const j = await graph(env, user, b.cuenta, `${b.base}/messages?$search=${encodeURIComponent(`"${q}"`)}&$top=15&$select=${SEL}`); out.push(...(j.value || []).map((m) => corto(m, b.buzon))); } catch {}
     }
     return { resultado: { texto: q, n: out.length, mensajes: out.slice(0, 30) } };
+  }
+  if (acc === "borrador") return prepararBorrador(env, user, input);
+  if (acc === "enviar") {
+    // Confirmación explícita: tiene que estar en el último mensaje que él ha escrito
+    if (!/\b(env[ií]a(lo|la)?|m[aá]nda(lo|la)?|s[ií],? (env[ií]a|m[aá]nda)|adelante|dale|ok,? env[ií]a)\b/i.test(String(ctx.ultimoMensaje || ""))) return { error: "No envíes todavía: pregúntale si lo envías y espera a que diga que sí (o que pulse Enviar en la tarjeta)." };
+    const bor = await env.DAN_KV.get(`ms:borrador:${norm(user)}:${String(input.borrador_id || "").replace(/[^\w-]/g, "")}`, "json");
+    if (bor && ctx.inicio && bor.creado >= ctx.inicio) return { error: "Este borrador se acaba de preparar: enséñaselo primero y espera a que te diga que lo envíes." };
+    return enviarBorrador(env, user, input.borrador_id);
   }
   if (acc === "leer") {
     const bs = await buzones(env, user);
@@ -198,3 +213,89 @@ export async function avisosCorreo(env, user) {
   const imp = r.mensajes.filter((m) => m.importante || m.marcado).length;
   return r.mensajes.length ? [{ tipo: "correo", texto: `📧 ${r.mensajes.length} correo${r.mensajes.length > 1 ? "s" : ""} sin leer en las últimas 24 h${imp ? ` (${imp} importante${imp > 1 ? "s" : ""})` : ""}. Pregúntame "¿hay algo importante en el correo?"` }] : [];
 }
+
+// ---------- Envío ----------
+// Correos de DAN (presupuestos a revisión, partes, avisos): si CORREO_SISTEMA está puesto (ej. adm@dotics.es) y el
+// administrador tiene su correo de Microsoft conectado con permiso de envío, salen desde ese buzón; si no, por Resend.
+export const hayCorreo = (env) => !!(env.RESEND_API_KEY || (env.CORREO_SISTEMA && correoConfigurado(env)));
+
+async function cuentaSistema(env) {
+  const lst = await env.DAN_KV.list({ prefix: "ms:cuentas:" });
+  const sis = String(env.CORREO_SISTEMA || "").toLowerCase();
+  let alguna = null;
+  for (const k of lst.keys) {
+    const user = k.name.slice("ms:cuentas:".length);
+    for (const c of (await env.DAN_KV.get(k.name, "json")) || []) {
+      if (c.email === sis) return { user, cuenta: c, base: "/me" };
+      alguna = alguna || { user, cuenta: c, base: `/users/${encodeURIComponent(sis)}` };
+    }
+  }
+  return alguna;
+}
+const destinatarios = (l) => (Array.isArray(l) ? l : String(l || "").split(/[,;]+/)).map((s) => String(s).trim()).filter(Boolean).map((address) => ({ emailAddress: { address } }));
+
+async function graphPost(env, user, cuenta, path, body) {
+  const at = await accessToken(env, user, cuenta);
+  const r = await fetch("https://graph.microsoft.com/v1.0" + path, { method: "POST", headers: { Authorization: "Bearer " + at, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error?.message || "Microsoft respondió " + r.status); }
+  return true;
+}
+
+// Misma forma que el cuerpo de Resend: { from, to, subject, html, attachments: [{ filename, content(base64) }] }.
+// Devuelve algo parecido a una respuesta de fetch ({ ok, status, text() }).
+export async function enviarEmail(env, m) {
+  if (env.CORREO_SISTEMA && correoConfigurado(env)) {
+    try {
+      const s = await cuentaSistema(env);
+      if (!s) throw new Error("no hay correo de Microsoft conectado");
+      await graphPost(env, s.user, s.cuenta, `${s.base}/sendMail`, {
+        message: {
+          subject: m.subject, body: { contentType: "HTML", content: m.html || "" }, toRecipients: destinatarios(m.to),
+          attachments: (m.attachments || []).map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.filename, contentType: /\.pdf$/i.test(a.filename) ? "application/pdf" : "application/octet-stream", contentBytes: a.content })),
+        },
+        saveToSentItems: true,
+      });
+      return { ok: true, status: 202, via: "microsoft", text: async () => "" };
+    } catch (e) {
+      console.error("Envío por Microsoft", e.message);
+      if (!env.RESEND_API_KEY) return { ok: false, status: 500, text: async () => e.message };
+    }
+  }
+  if (!env.RESEND_API_KEY) return { ok: false, status: 0, text: async () => "Correo no configurado" };
+  return fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", ...m }) });
+}
+
+// ---------- Correos del administrador: siempre borrador y confirmación ----------
+// La herramienta solo PREPARA el borrador (KV, 24 h). Se envía cuando él pulsa "Enviar" en la tarjeta,
+// o cuando dice "envíalo" en un mensaje posterior (accion enviar comprueba que ese mensaje lo pide).
+export async function prepararBorrador(env, user, d) {
+  const bs = await buzones(env, user);
+  if (!bs.length) return { error: "No hay ningún correo conectado." };
+  const desde = String(d.desde || "").toLowerCase();
+  const b = bs.find((x) => x.buzon === desde) || bs[0];
+  const para = destinatarios(d.para).map((x) => x.emailAddress.address);
+  if (!d.responder_a_id && !para.length) return { error: "Falta a quién va el correo (dirección de correo)." };
+  if (para.some((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return { error: "Alguna dirección no es válida: " + para.join(", ") };
+  if (!String(d.texto || "").trim()) return { error: "Falta el texto del correo." };
+  const id = crypto.randomUUID().slice(0, 8);
+  const bor = { id, desde: b.buzon, para, cc: destinatarios(d.cc).map((x) => x.emailAddress.address), asunto: String(d.asunto || "").slice(0, 200), texto: String(d.texto).slice(0, 8000), responder_a_id: d.responder_a_id || "", creado: Date.now() };
+  await env.DAN_KV.put(`ms:borrador:${norm(user)}:${id}`, JSON.stringify(bor), { expirationTtl: 86400 });
+  return { resultado: { borrador: bor, nota: "BORRADOR, NO ENVIADO. Enséñaselo en pocas palabras (para, asunto, texto) y pregunta si lo envías. Solo se envía si él pulsa Enviar o te dice que lo envíes en su siguiente mensaje." } };
+}
+
+export async function enviarBorrador(env, user, id) {
+  const k = `ms:borrador:${norm(user)}:${String(id || "").replace(/[^\w-]/g, "")}`;
+  const bor = await env.DAN_KV.get(k, "json");
+  if (!bor) return { error: "Ese borrador ya no existe (caducan a las 24 h o ya se envió)." };
+  const b = (await buzones(env, user)).find((x) => x.buzon === bor.desde);
+  if (!b) return { error: "La cuenta " + bor.desde + " ya no está conectada." };
+  const html = String(bor.texto).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])).replace(/\n/g, "<br>");
+  if (bor.responder_a_id) {
+    await graphPost(env, user, b.cuenta, `${b.base}/messages/${encodeURIComponent(bor.responder_a_id)}/reply`, { message: { body: { contentType: "HTML", content: html }, ...(bor.cc.length ? { ccRecipients: destinatarios(bor.cc) } : {}) } });
+  } else {
+    await graphPost(env, user, b.cuenta, `${b.base}/sendMail`, { message: { subject: bor.asunto, body: { contentType: "HTML", content: html }, toRecipients: destinatarios(bor.para), ccRecipients: destinatarios(bor.cc) }, saveToSentItems: true });
+  }
+  await env.DAN_KV.delete(k);
+  return { resultado: { enviado: true, desde: bor.desde, para: bor.para, asunto: bor.asunto, respuesta: !!bor.responder_a_id } };
+}
+export async function descartarBorrador(env, user, id) { await env.DAN_KV.delete(`ms:borrador:${norm(user)}:${String(id || "").replace(/[^\w-]/g, "")}`); return { ok: true }; }

@@ -1,3 +1,4 @@
+import { enviarEmail, hayCorreo } from "./correo.js";
 // Estadísticas de uso de DAN (solo para el administrador).
 // Se guarda un contador por día en KV: "stats:AAAA-MM-DD". Cada petición suma lo suyo.
 import { esAdmin } from "./recordatorios.js";
@@ -140,7 +141,7 @@ export async function estadisticasTool(env, input, user) {
 
 export async function enviarResumen(env, dias, user) {
   const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!env.RESEND_API_KEY || !to.length) return { ok: false, motivo: "Correo no configurado (falta RESEND_API_KEY o ADMIN_EMAIL/REVIEW_EMAIL)." };
+  if (!hayCorreo(env) || !to.length) return { ok: false, motivo: "Correo no configurado (falta RESEND_API_KEY o ADMIN_EMAIL/REVIEW_EMAIL)." };
   const r = await resumen(env, dias);
   const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const fila = (k, v) => `<tr><td style="padding:4px 10px">${esc(k)}</td><td style="padding:4px 10px" align="right"><b>${esc(v)}</b></td></tr>`;
@@ -156,11 +157,7 @@ ${fila("Coste aprox. del API de IA", `${r.coste_api_usd} USD`)}</table>
 <h3 style="font-family:Arial">Por usuario</h3>
 <table border="1" cellspacing="0" style="border-collapse:collapse;font-family:Arial;font-size:14px"><tr><th>Usuario</th><th>Consultas</th><th>Fotos</th><th>Dictados</th><th>Partes</th><th>Presup.</th></tr>
 ${r.usuarios.map((u) => `<tr><td style="padding:4px 10px">${esc(u.nombre)}</td><td align="right">${u.consultas}</td><td align="right">${u.fotos}</td><td align="right">${u.dictados}</td><td align="right">${u.partes}</td><td align="right">${u.presupuestos}</td></tr>`).join("")}</table>`;
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Estadísticas · ${r.periodo}`, html }),
-  });
+  const res = await enviarEmail(env, { from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Estadísticas · ${r.periodo}`, html });
   if (!res.ok) return { ok: false, motivo: `El servicio de correo respondió ${res.status}` };
   return { ok: true, destino: to.join(", ") };
 }

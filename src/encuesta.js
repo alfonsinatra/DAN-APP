@@ -1,3 +1,4 @@
+import { enviarEmail, hayCorreo } from "./correo.js";
 // Encuesta de satisfacción al cliente al cerrar un parte.
 // El técnico la manda por WhatsApp desde su móvil (enlace wa.me, gratis). El cliente abre /e/<id>,
 // puntúa de 1 a 5 y, puntúe lo que puntúe, se le ofrece dejar reseña en Google (sin filtrar, como pide Google).
@@ -92,13 +93,9 @@ async function registrarRespuesta(env, enc) {
   await env.DAN_KV.put(key, JSON.stringify(lista), { expirationTtl: TTL_REG });
   const umbral = Number(env.ENCUESTA_AVISO || 3);
   const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (enc.nota <= umbral && env.RESEND_API_KEY && to.length) {
-    await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Encuesta baja: ${enc.nota}/5 · ${enc.cliente}`,
-        html: `<p>El cliente <b>${esc(enc.cliente)}</b> ha puntuado <b>${enc.nota} de 5</b> el parte ${esc(enc.numero)} (técnico: ${esc(enc.tecnico)}).</p><p>Comentario: ${esc(enc.comentario || "(sin comentario)")}</p>` }),
-    }).catch(() => {});
+  if (enc.nota <= umbral && hayCorreo(env) && to.length) {
+    await enviarEmail(env, { from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Encuesta baja: ${enc.nota}/5 · ${enc.cliente}`,
+        html: `<p>El cliente <b>${esc(enc.cliente)}</b> ha puntuado <b>${enc.nota} de 5</b> el parte ${esc(enc.numero)} (técnico: ${esc(enc.tecnico)}).</p><p>Comentario: ${esc(enc.comentario || "(sin comentario)")}</p>` }).catch(() => {});
   }
 }
 

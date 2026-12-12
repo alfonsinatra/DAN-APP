@@ -1,3 +1,4 @@
+import { enviarEmail, hayCorreo } from "./correo.js";
 // Presupuestos: cálculo (siempre en código, en céntimos), PDF y envío a revisión por correo.
 import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
 import { EMPRESAS } from "./empresas.js";
@@ -525,7 +526,7 @@ export function toB64(bytes) {
 
 export async function enviarRevision(env, { numero, empresa, input, calc, pdfBytes, tecnico, driveUrl, extra }) {
   const to = (env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!env.RESEND_API_KEY || !to.length) return { ok: false, motivo: "Correo no configurado (faltan RESEND_API_KEY o REVIEW_EMAIL en Cloudflare)" };
+  if (!hayCorreo(env) || !to.length) return { ok: false, motivo: "Correo no configurado (faltan RESEND_API_KEY o REVIEW_EMAIL en Cloudflare)" };
   const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const filas = calc.capitulos.flatMap((c) => c.partidas.map((p) =>
     `<tr><td>${esc(p.ref)}</td><td>${esc(p.descripcion)}</td><td align="right">${p.precio === null ? "<b style='color:#c00'>PENDIENTE</b>" : num2(p.precio)}</td><td align="right">${num2(p.dto)}%</td><td align="right">${num2(p.uds)}</td><td align="right">${p.subtotalC === null ? "-" : eur(p.subtotalC)}</td></tr>`)).join("");
@@ -535,17 +536,13 @@ export async function enviarRevision(env, { numero, empresa, input, calc, pdfByt
 <p>Base: ${eur(calc.baseC)} € · ${calc.ivaC ? `IVA ${calc.iva}%: ${eur(calc.ivaC)} €` : "IVA no incluido"} · <b>Total: ${eur(calc.totalC)} €</b></p>
 ${calc.pendientes ? `<p style="color:#c00"><b>Atención: faltan ${calc.pendientes} precio(s). El total es provisional.</b></p>` : ""}
 ${driveUrl ? `<p>Guardado en Drive: <a href="${esc(driveUrl)}">${esc(driveUrl)}</a></p>` : ""}${extra?.html || ""}`;
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
+  const r = await enviarEmail(env, {
       from: env.MAIL_FROM || "DAN <onboarding@resend.dev>",
       to,
       subject: `[REVISIÓN] ${extra?.asunto || "Presupuesto"} ${numero} · ${empresa} · ${input.cliente?.nombre || "cliente pendiente"}`,
       html,
       attachments: [{ filename: `Presupuesto-${numero}.pdf`, content: toB64(pdfBytes) }, ...(extra?.attachments || [])],
-    }),
-  });
+    });
   if (!r.ok) {
     const t = await r.text().catch(() => "");
     console.error("Resend", r.status, t);
