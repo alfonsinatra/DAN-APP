@@ -19,7 +19,7 @@ import { copiaSeguridad } from "./backup.js";
 import { anularAveria, resumenAverias } from "./trello.js";
 import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
-import { leadsNuevos, listaLeads, cambiarEstadoLead } from "./leads.js";
+import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, esEquipoCarolina, avisosLeads, TOOL_CAROLINA, carolinaTool } from "./leads.js";
 import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
@@ -65,7 +65,7 @@ export default {
       if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
-      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user) });
+      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user) });
       if (url.pathname.startsWith("/api/ceo/")) {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
@@ -98,6 +98,7 @@ export default {
         const admin = esAdmin(env, user);
         const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
         if (admin) avisos.push(...(await avisosCorreo(env, user).catch(() => [])));
+        if (esEquipoCarolina(env, user)) avisos.push(...(await avisosLeads(env).catch(() => [])));
         return json({ ...ag, recordatorios, avisos });
       }
       if (url.pathname === "/api/averias") {
@@ -124,12 +125,17 @@ export default {
         if (url.pathname === "/api/correo/conectar") { const r = await urlConectar(env, user, url.origin); return json(r, r.error ? 400 : 200); }
         if (url.pathname === "/api/correo/desconectar") return json(await desconectar(env, user, (await request.json().catch(() => ({}))).email));
       }
-      if (url.pathname === "/api/leads") {
+      // Carolina: el equipo (Julián, Mireya, Cristina) gestiona los avisos; el administrador ve las estadísticas
+      if (url.pathname === "/api/leads/stats") {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        return json(await statsCarolina(env, 3));
+      }
+      if (url.pathname === "/api/leads") {
+        if (!esEquipoCarolina(env, user)) return json({ error: "Los avisos de Carolina los gestiona su equipo" }, 403);
         return json(await listaLeads(env, 3));
       }
       if (url.pathname === "/api/leads/estado" && request.method === "POST") {
-        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        if (!esEquipoCarolina(env, user)) return json({ error: "Los avisos de Carolina los gestiona su equipo" }, 403);
         const b = await request.json().catch(() => ({}));
         const out = await cambiarEstadoLead(env, String(b.id || ""), b.estado, user, b.nota);
         return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
@@ -316,6 +322,7 @@ async function chat(request, env, user, ctx) {
         TOOL_MANUAL,
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
+        ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
         ...(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length ? [TOOL_CORREO] : []),
       ],
       betas: ["server-side-fallback-2026-07-01"],
@@ -376,6 +383,11 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_CAROLINA.name) {
+        const out = await carolinaTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name === TOOL_CORREO.name) {

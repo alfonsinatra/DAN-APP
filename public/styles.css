@@ -277,3 +277,9 @@ body.conduccion .state-label { font-size: 9px; letter-spacing: .14em; white-spac
 
 .lead .lead-est { flex:1 1 auto; min-width:0; padding:10px; border-radius:12px; background:#0a1a30; color:#e8f7ff; border:1px solid #1f4a78; font:inherit; }
 .lead .btn.whatsapp { flex:0 0 auto; }
+
+.car-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:6px 0 10px; }
+.car-kpi { background:#0a1a30; border:1px solid #1f4a78; border-radius:12px; padding:10px 4px; text-align:center; }
+.car-kpi b { display:block; font-size:22px; color:#ffd27a; } .car-kpi span { font-size:11px; opacity:.75; }
+.car-barras { display:flex; align-items:flex-end; gap:2px; height:70px; padding:4px 0; border-bottom:1px solid #1f4a78; }
+.car-barra { flex:1; height:100%; display:flex; align-items:flex-end; } .car-barra i { display:block; width:100%; min-height:2px; background:linear-gradient(#3fd2ff,#1b6fb0); border-radius:2px 2px 0 0; }

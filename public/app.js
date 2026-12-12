@@ -396,7 +396,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   $("ceoMenu").classList.add("hidden");
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
-  if (a === "leads") return abrirLeads();
+  if (a === "leads") return abrirStatsCarolina();
   if (a === "correo" || a === "correo_conectar") {
     try {
       const st = await api("/api/correo/estado", {});
@@ -763,7 +763,31 @@ function pintarAverias(d) {
 // ---------------- Clientes del chatbot telefónico (solo admin) ----------------
 const LEAD_TIPO = { averia: "🔧 Avería", instalacion: "🚪 Instalación / presupuesto", otro: "💬 Otro" };
 const LEAD_EST = { nuevo: "🔴 Sin contestar", contactado: "📲 Contactado", visita: "📏 Visita", presupuestado: "💶 Presupuestado", ganado: "✅ Ganado", perdido: "❌ Perdido", en_trello: "🔧 En Trello (averías)" };
-function abrirLeads() { $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…"; cargarLeads(); }
+function abrirLeads() { $("leadsTit").textContent = "📞 Avisos de Carolina"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…"; cargarLeads(); }
+$("btnCarolina").onclick = abrirLeads;
+async function badgeCarolina() {
+  if (!store.token || $("btnCarolina").classList.contains("hidden")) return;
+  try { const d = await api("/api/leads", {}); const n = d.resumen.sin_contestar; $("carolinaBadge").textContent = n > 9 ? "9+" : String(n); $("carolinaBadge").classList.toggle("hidden", !n); } catch {}
+}
+setInterval(() => { if (!document.hidden) badgeCarolina(); }, 180000);
+// Administrador: solo cifras
+async function abrirStatsCarolina() {
+  $("leadsTit").textContent = "📞 Carolina · estadísticas"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…";
+  const e = escapeHtml;
+  try {
+    const d = await api("/api/leads/stats", {});
+    const dias = Object.entries(d.por_dia_30), max = Math.max(1, ...dias.map(([, v]) => v));
+    const fila = (k, v) => `<div class="stat-line"><span>${k}</span> <b>${v}</b></div>`;
+    $("leadsBody").innerHTML =
+      `<div class="car-kpis">${[["Hoy", d.hoy], ["Este mes", d.este_mes], ["3 meses", d.total], ["Sin contestar", d.sin_contestar]].map(([k, v]) => `<div class="car-kpi"><b>${v}</b><span>${k}</span></div>`).join("")}</div>` +
+      `<h4 class="av-h">Llamadas por día (30 días)</h4><div class="car-barras">${dias.map(([f, v]) => `<div class="car-barra" title="${f}: ${v}"><i style="height:${Math.round((v / max) * 100)}%"></i></div>`).join("")}</div>` +
+      `<h4 class="av-h">Por tipo</h4>` + fila("🔧 Averías", `${d.por_tipo.averias} (${d.averias_a_trello} a Trello)`) + fila("🚪 Instalación / presupuesto", d.por_tipo.instalaciones) + fila("💬 Otros", d.por_tipo.otros) +
+      `<h4 class="av-h">Respuesta</h4>` + fila("Tiempo medio hasta contestar", d.respuesta_media_horas == null ? "—" : d.respuesta_media_horas + " h") + fila("Contestados en menos de 24 h", d.contestados_en_24h_pct + " %") + fila("⏰ Más de 24 h sin contestar", d.sin_contestar_24h) +
+      `<h4 class="av-h">Instalaciones: de llamada a trabajo</h4>` + fila("Visitas", d.instalaciones.visita) + fila("Presupuestados", d.instalaciones.presupuestado) + fila("✅ Ganados", d.instalaciones.ganadas) + fila("❌ Perdidos", d.instalaciones.perdidas) + fila("Conversión", d.instalaciones.conversion_pct + " %") +
+      `<h4 class="av-h">Quién contesta</h4>` + (Object.keys(d.contestados_por).length ? Object.entries(d.contestados_por).map(([k, v]) => fila(e(k), v)).join("") : `<div class="stat-line">Todavía nadie.</div>`) +
+      `<div class="small" style="margin-top:10px">Los avisos los gestionan ${e(d.equipo.join(", "))}.</div>`;
+  } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
+}
 $("leadsClose").onclick = () => $("leadsPanel").classList.add("hidden");
 async function cargarLeads() {
   const e = escapeHtml;
@@ -773,14 +797,14 @@ async function cargarLeads() {
     $("leadsBody").innerHTML = `<div class="stat-line">Últimos 3 meses: <b>${r.total}</b> llamadas · ${r.instalaciones} presupuestos · ${r.averias} averías · ${r.otros} otros</div>
       <div class="stat-line">Sin contestar <b>${r.sin_contestar}</b>${r.sin_contestar_24h ? ` (⏰ ${r.sin_contestar_24h} más de 24 h)` : ""} · visitas ${r.visitas} · presupuestados ${r.presupuestados} · ganados <b>${r.ganados}</b> · perdidos ${r.perdidos}</div>` +
       (d.leads.length ? d.leads.map((l) => `<div class="averia lead ${l.estado === "nuevo" ? "urgente" : ""}" data-id="${e(l.id)}">
-        <div class="av-tit">${e(l.nombre)} <span class="prio">${LEAD_TIPO[l.tipo] || l.tipo}</span></div>
+        <div class="av-tit">${e(l.nombre)} <span class="prio ${l.urgente ? "urg" : ""}">${l.urgente ? "🚨 " : ""}${LEAD_TIPO[l.tipo] || l.tipo}</span>${l.en_trello ? ' <span class="prio">en Trello</span>' : ""}</div>
         <div>${e(l.resumen || l.texto)}</div>
         <div class="small">${new Date(l.creado).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${e(l.telefono || l.email || "sin contacto")} · ${LEAD_EST[l.estado] || l.estado}${l.horas_sin_contestar >= 24 ? ` · ⏰ ${l.horas_sin_contestar} h` : ""}</div>
         <div class="av-acc">${l.whatsapp ? `<a class="btn whatsapp lead-wa" href="${e(l.whatsapp)}" target="_blank" rel="noopener">📲 WhatsApp</a>` : ""}${l.telefono ? `<a class="btn lead-tel" href="tel:${e(l.telefono)}">📞</a>` : ""}
           <select class="lead-est">${Object.entries(LEAD_EST).filter(([k]) => k !== "en_trello" || l.estado === "en_trello").map(([k, v]) => `<option value="${k}" ${k === l.estado ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")
-        : `<div class="stat-line">Todavía no ha llegado ningún aviso de Carolina. En cuanto conectes el correo, saldrán aquí.</div>`);
+        : `<div class="stat-line">Todavía no ha llegado ningún aviso de Carolina.</div>`);
     const b = $("leadsBody");
-    const cambiar = async (id, estado) => { try { await api("/api/leads/estado", { id, estado }); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; } cargarLeads(); };
+    const cambiar = async (id, estado) => { try { await api("/api/leads/estado", { id, estado }); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; } cargarLeads(); badgeCarolina(); };
     b.querySelectorAll(".lead-est").forEach((s) => (s.onchange = () => cambiar(s.closest(".lead").dataset.id, s.value)));
     // Al abrir el WhatsApp o llamar, queda como contactado (si estaba sin contestar)
     b.querySelectorAll(".lead-wa, .lead-tel").forEach((a) => a.addEventListener("click", () => { const c = a.closest(".lead"); if (c.classList.contains("urgente")) setTimeout(() => cambiar(c.dataset.id, "contactado"), 300); }));
@@ -1710,11 +1734,13 @@ async function start() {
       window.history.replaceState(null, "", "/");
       addMessage("assistant", qc === "ok" ? "📧 Correo conectado. Solo tú lo puedes consultar. Pregúntame cuando quieras: «¿hay algo importante en el correo?». Los avisos de Carolina los leeré de ahí, sin reenvíos." : qc === "cancelado" ? "📧 Has cancelado la conexión del correo." : "⚠️ No se ha podido conectar el correo (" + qc + "). Vuelve a probar desde 👑 → Conectar mi correo.", { error: qc !== "ok" && qc !== "cancelado" });
     }
-    if (new URLSearchParams(location.search).has("leads") && s.admin) { abrirLeads(); window.history.replaceState(null, "", "/"); }
+    if (new URLSearchParams(location.search).has("leads") && s.carolina) { abrirLeads(); window.history.replaceState(null, "", "/"); }
     if (new URLSearchParams(location.search).has("averias")) { $("averiasPanel").classList.remove("hidden"); window.history.replaceState(null, "", "/"); }
     renovarPush();
     if (store.conduccion) arrancarConduccion(true);
     $("btnStats").classList.toggle("hidden", !s.admin);
+    $("btnCarolina").classList.toggle("hidden", !s.carolina);
+    badgeCarolina();
   } catch {}
 }
 

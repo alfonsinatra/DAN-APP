@@ -56,6 +56,7 @@ binding = "DAN_KV"
 #   MS_CLIENT_SECRET   -> valor del secreto de esa app (caduca: renovarlo antes de la fecha)
 #   MS_TENANT          -> id del directorio (inquilino) de dotics.es
 #   CORREO_BUZONES     -> (opcional, variable) buzones compartidos que también se leen, ej. adm@dotics.es
+#   CAROLINA_EQUIPO    -> (opcional, variable) quién gestiona los avisos de Carolina. Por defecto: Julián, Mireya, Cristina
 
 # Registros de errores visibles en Cloudflare (Workers > dan-app > Logs)
 [observability]

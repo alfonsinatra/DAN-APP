@@ -89,7 +89,11 @@ async function guardarLead(env, l) {
 }
 const conUrl = (l) => ({ ...l, whatsapp: waUrl(l), horas_sin_contestar: l.estado === "nuevo" ? Math.round((Date.now() - new Date(l.creado)) / 36e5) : null });
 
-const avisarA = (env) => String(env.LEADS_AVISAR || env.ADMINS || "Alfonso").split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+// Quién trabaja los avisos de Carolina (los ve, recibe las notificaciones y cambia el estado).
+// El administrador solo ve las estadísticas.
+export const equipoCarolina = (env) => String(env.CAROLINA_EQUIPO || env.LEADS_AVISAR || "Julián, Mireya, Cristina").split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+export const esEquipoCarolina = (env, user) => equipoCarolina(env).map(norm).includes(norm(user));
+const avisarA = equipoCarolina;
 
 // ---------- Procesar un correo ----------
 export async function procesarCorreo(env, m, { avisar = true } = {}) {
@@ -102,12 +106,13 @@ export async function procesarCorreo(env, m, { avisar = true } = {}) {
       descripcion: `📞 Aviso de Carolina (centralita): ${l.texto}`, urgente: l.urgente, contrato: "SIN CONTRATO (particular)",
     }, "Carolina").catch((e) => ({ error: e.message }));
     if (r.resultado) {
-      l.estado = "en_trello"; l.averia_id = r.resultado.id;
+      l.en_trello = true; l.averia_id = r.resultado.id;
       await enviarPush(env, "todos", { title: `${l.urgente ? "🚨 AVERÍA URGENTE" : "🆕 NUEVA AVERÍA"} (Carolina): ${l.nombre}`, body: `${l.resumen} · ${l.telefono}`.slice(0, 160), url: "/?averias=1", tag: "averia-" + r.resultado.id }).catch(() => {});
     } else l.error_trello = r.error;
   }
-  if (l.estado === "nuevo" && avisar) {
-    const tit = l.tipo === "instalacion" ? "📞 NUEVO CLIENTE de Carolina (presupuesto)" : l.tipo === "averia" ? "📞 AVERÍA de Carolina" : "📞 NUEVO AVISO de Carolina";
+  // Al equipo de Carolina le llegan todos (también las averías, para llamar al cliente); a los técnicos, las averías por Trello
+  if (avisar) {
+    const tit = l.tipo === "instalacion" ? "📞 CAROLINA · Cliente nuevo (presupuesto)" : l.tipo === "averia" ? `📞 CAROLINA · Avería${l.urgente ? " URGENTE" : ""}${l.en_trello ? " (ya en Trello)" : ""}` : "📞 CAROLINA · Aviso";
     await enviarPush(env, avisarA(env), { title: `${tit}: ${l.nombre}`, body: `${l.resumen} · ${l.telefono || l.email}`.slice(0, 160), url: "/?leads=1", tag: "lead-" + l.id }).catch(() => {});
   }
   if (!avisar) l.importado = true;
@@ -182,10 +187,61 @@ export async function cambiarEstadoLead(env, id, estado, user, nota) {
   await guardarLead(env, l);
   return { resultado: conUrl(l) };
 }
+// ---------- Estadísticas para el administrador ----------
+export async function statsCarolina(env, meses = 3) {
+  const ls = (await leerLeads(env, meses)).filter((l) => !l.importado);
+  const n = (f) => ls.filter(f).length;
+  const resp = ls.filter((l) => l.contactado_en).map((l) => (new Date(l.contactado_en) - new Date(l.creado)) / 36e5).filter((h) => h >= 0);
+  const media = resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null;
+  const dia = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: TZ });
+  const ultimos = {};
+  for (let i = 29; i >= 0; i--) ultimos[new Date(Date.now() - i * 864e5).toLocaleDateString("sv-SE", { timeZone: TZ })] = 0;
+  for (const l of ls) if (dia(l.creado) in ultimos) ultimos[dia(l.creado)]++;
+  const porGestor = {};
+  for (const l of ls) { const p = (l.historial || [])[0]?.por; if (p) porGestor[p] = (porGestor[p] || 0) + 1; }
+  const inst = ls.filter((l) => l.tipo === "instalacion");
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const hoy = hoyMadrid(), mes = hoy.slice(0, 7);
+  return {
+    ok: true, meses,
+    total: ls.length, hoy: n((l) => dia(l.creado) === hoy), este_mes: n((l) => l.creado.slice(0, 7) === mes),
+    por_tipo: { averias: n((l) => l.tipo === "averia"), instalaciones: inst.length, otros: n((l) => l.tipo === "otro") },
+    averias_a_trello: n((l) => l.en_trello || l.estado === "en_trello"),
+    sin_contestar: n((l) => l.estado === "nuevo"), sin_contestar_24h: n((l) => l.estado === "nuevo" && Date.now() - new Date(l.creado) > 864e5),
+    respuesta_media_horas: media, contestados_en_24h_pct: pct(resp.filter((h) => h <= 24).length, ls.length),
+    instalaciones: { total: inst.length, visita: inst.filter((l) => ["visita", "presupuestado", "ganado"].includes(l.estado)).length, presupuestado: inst.filter((l) => ["presupuestado", "ganado"].includes(l.estado)).length, ganadas: inst.filter((l) => l.estado === "ganado").length, perdidas: inst.filter((l) => l.estado === "perdido").length, conversion_pct: pct(inst.filter((l) => l.estado === "ganado").length, inst.length) },
+    contestados_por: porGestor, por_dia_30: ultimos,
+    equipo: equipoCarolina(env),
+  };
+}
+
 export async function avisosLeads(env) {
   const ls = (await leerLeads(env, 1)).filter((l) => l.estado === "nuevo" && !l.importado);
   const viejos = ls.filter((l) => Date.now() - new Date(l.creado) > 864e5);
   const out = [];
   if (ls.length) out.push({ tipo: "leads", texto: `${ls.length} cliente${ls.length > 1 ? "s" : ""} de Carolina sin contestar${viejos.length ? ` (${viejos.length} hace más de 24 h)` : ""}` });
   return out;
+}
+
+// ---------- Herramienta de voz para el equipo de Carolina ----------
+export const TOOL_CAROLINA = {
+  name: "carolina",
+  description: "Avisos de Carolina, el chatbot que coge el teléfono de particulares. listar: avisos (por defecto los sin contestar y los abiertos), con nombre, qué quiere, teléfono y WhatsApp preparado. " +
+    "estado: cambia el estado de un cliente (cliente = nombre o teléfono; estado = contactado, visita, presupuestado, ganado o perdido; nota opcional). Nunca se escribe al cliente desde DAN.",
+  input_schema: {
+    type: "object",
+    required: ["accion"],
+    properties: {
+      accion: { type: "string", enum: ["listar", "estado"] },
+      todos: { type: "boolean", description: "listar: true para ver también los cerrados." },
+      cliente: { type: "string" }, estado: { type: "string" }, nota: { type: "string" },
+    },
+  },
+};
+export async function carolinaTool(env, input, user) {
+  if (!esEquipoCarolina(env, user)) return { error: "Los avisos de Carolina los gestionan " + equipoCarolina(env).join(", ") + "." };
+  if (input?.accion === "estado") return cambiarEstadoLead(env, String(input.cliente || ""), input.estado, user, input.nota);
+  const r = await listaLeads(env, 3);
+  const abiertos = r.leads.filter((l) => input?.todos || !["ganado", "perdido"].includes(l.estado));
+  return { resultado: { resumen: r.resumen, avisos: abiertos.slice(0, 20).map(({ historial, whatsapp, ...l }) => ({ ...l, tiene_whatsapp: !!whatsapp })), nota: "El WhatsApp y la llamada se hacen desde el panel 📞 Carolina." } };
 }
