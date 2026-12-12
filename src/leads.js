@@ -99,15 +99,15 @@ export async function procesarCorreo(env, m, { avisar = true } = {}) {
   if (l.tipo === "averia" && avisar && trelloConfigurado(env)) {
     const r = await crearAveria(env, {
       cliente: l.nombre, telefono: l.telefono, direccion: l.direccion || "SIN DIRECCIÓN (llamar al cliente)",
-      descripcion: `📞 Llamada al chatbot: ${l.texto}`, urgente: l.urgente, contrato: "SIN CONTRATO (particular)",
-    }, "Chatbot").catch((e) => ({ error: e.message }));
+      descripcion: `📞 Aviso de Carolina (centralita): ${l.texto}`, urgente: l.urgente, contrato: "SIN CONTRATO (particular)",
+    }, "Carolina").catch((e) => ({ error: e.message }));
     if (r.resultado) {
       l.estado = "en_trello"; l.averia_id = r.resultado.id;
-      await enviarPush(env, "todos", { title: `${l.urgente ? "🚨 AVERÍA URGENTE" : "🆕 NUEVA AVERÍA"} (chatbot): ${l.nombre}`, body: `${l.resumen} · ${l.telefono}`.slice(0, 160), url: "/?averias=1", tag: "averia-" + r.resultado.id }).catch(() => {});
+      await enviarPush(env, "todos", { title: `${l.urgente ? "🚨 AVERÍA URGENTE" : "🆕 NUEVA AVERÍA"} (Carolina): ${l.nombre}`, body: `${l.resumen} · ${l.telefono}`.slice(0, 160), url: "/?averias=1", tag: "averia-" + r.resultado.id }).catch(() => {});
     } else l.error_trello = r.error;
   }
   if (l.estado === "nuevo" && avisar) {
-    const tit = l.tipo === "instalacion" ? "📞 NUEVO CLIENTE (presupuesto)" : l.tipo === "averia" ? "📞 AVERÍA por chatbot" : "📞 NUEVO AVISO del chatbot";
+    const tit = l.tipo === "instalacion" ? "📞 NUEVO CLIENTE de Carolina (presupuesto)" : l.tipo === "averia" ? "📞 AVERÍA de Carolina" : "📞 NUEVO AVISO de Carolina";
     await enviarPush(env, avisarA(env), { title: `${tit}: ${l.nombre}`, body: `${l.resumen} · ${l.telefono || l.email}`.slice(0, 160), url: "/?leads=1", tag: "lead-" + l.id }).catch(() => {});
   }
   if (!avisar) l.importado = true;
@@ -151,7 +151,7 @@ export async function leadsNuevos(env) {
 async function aviso24h(env) {
   const ls = (await leerLeads(env, 1)).filter((l) => l.estado === "nuevo" && !l.aviso24 && !l.importado && Date.now() - new Date(l.creado) > 864e5);
   for (const l of ls.slice(0, 3)) {
-    await enviarPush(env, avisarA(env), { title: `⏰ Cliente sin contestar 24 h: ${l.nombre}`, body: `${l.resumen} · ${l.telefono}`.slice(0, 160), url: "/?leads=1", tag: "lead-" + l.id }).catch(() => {});
+    await enviarPush(env, avisarA(env), { title: `⏰ Cliente de Carolina sin contestar 24 h: ${l.nombre}`, body: `${l.resumen} · ${l.telefono}`.slice(0, 160), url: "/?leads=1", tag: "lead-" + l.id }).catch(() => {});
     l.aviso24 = true; await guardarLead(env, l);
   }
 }
@@ -175,7 +175,7 @@ export async function cambiarEstadoLead(env, id, estado, user, nota) {
   const ls = await leerLeads(env, 3);
   const q = norm(id);
   const l = ls.find((x) => x.id === id) || ls.find((x) => q && (norm(x.nombre).includes(q) || String(x.telefono).includes(q.replace(/\s/g, ""))));
-  if (!l) return { error: "No encuentro ese cliente del chatbot. Dime el nombre o el teléfono." };
+  if (!l) return { error: "No encuentro ese cliente de Carolina. Dime el nombre o el teléfono." };
   l.historial = [...(l.historial || []), { fecha: new Date().toISOString(), estado, por: user, ...(nota ? { nota: String(nota).slice(0, 200) } : {}) }].slice(-20);
   l.estado = estado;
   if (estado !== "nuevo" && !l.contactado_en) l.contactado_en = new Date().toISOString();
@@ -186,6 +186,6 @@ export async function avisosLeads(env) {
   const ls = (await leerLeads(env, 1)).filter((l) => l.estado === "nuevo" && !l.importado);
   const viejos = ls.filter((l) => Date.now() - new Date(l.creado) > 864e5);
   const out = [];
-  if (ls.length) out.push({ tipo: "leads", texto: `${ls.length} cliente${ls.length > 1 ? "s" : ""} del chatbot sin contestar${viejos.length ? ` (${viejos.length} hace más de 24 h)` : ""}` });
+  if (ls.length) out.push({ tipo: "leads", texto: `${ls.length} cliente${ls.length > 1 ? "s" : ""} de Carolina sin contestar${viejos.length ? ` (${viejos.length} hace más de 24 h)` : ""}` });
   return out;
 }

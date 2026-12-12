@@ -778,7 +778,7 @@ async function cargarLeads() {
         <div class="small">${new Date(l.creado).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${e(l.telefono || l.email || "sin contacto")} · ${LEAD_EST[l.estado] || l.estado}${l.horas_sin_contestar >= 24 ? ` · ⏰ ${l.horas_sin_contestar} h` : ""}</div>
         <div class="av-acc">${l.whatsapp ? `<a class="btn whatsapp lead-wa" href="${e(l.whatsapp)}" target="_blank" rel="noopener">📲 WhatsApp</a>` : ""}${l.telefono ? `<a class="btn lead-tel" href="tel:${e(l.telefono)}">📞</a>` : ""}
           <select class="lead-est">${Object.entries(LEAD_EST).filter(([k]) => k !== "en_trello" || l.estado === "en_trello").map(([k, v]) => `<option value="${k}" ${k === l.estado ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")
-        : `<div class="stat-line">Todavía no ha llegado ningún cliente del chatbot. En cuanto el script de Google lea los correos, saldrán aquí.</div>`);
+        : `<div class="stat-line">Todavía no ha llegado ningún aviso de Carolina. En cuanto conectes el correo, saldrán aquí.</div>`);
     const b = $("leadsBody");
     const cambiar = async (id, estado) => { try { await api("/api/leads/estado", { id, estado }); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; } cargarLeads(); };
     b.querySelectorAll(".lead-est").forEach((s) => (s.onchange = () => cambiar(s.closest(".lead").dataset.id, s.value)));
@@ -1708,7 +1708,7 @@ async function start() {
     const qc = new URLSearchParams(location.search).get("correo");
     if (qc) {
       window.history.replaceState(null, "", "/");
-      addMessage("assistant", qc === "ok" ? "📧 Correo conectado. Solo tú lo puedes consultar. Pregúntame cuando quieras: «¿hay algo importante en el correo?». Los avisos del chatbot los leeré de ahí, sin reenvíos." : qc === "cancelado" ? "📧 Has cancelado la conexión del correo." : "⚠️ No se ha podido conectar el correo (" + qc + "). Vuelve a probar desde 👑 → Conectar mi correo.", { error: qc !== "ok" && qc !== "cancelado" });
+      addMessage("assistant", qc === "ok" ? "📧 Correo conectado. Solo tú lo puedes consultar. Pregúntame cuando quieras: «¿hay algo importante en el correo?». Los avisos de Carolina los leeré de ahí, sin reenvíos." : qc === "cancelado" ? "📧 Has cancelado la conexión del correo." : "⚠️ No se ha podido conectar el correo (" + qc + "). Vuelve a probar desde 👑 → Conectar mi correo.", { error: qc !== "ok" && qc !== "cancelado" });
     }
     if (new URLSearchParams(location.search).has("leads") && s.admin) { abrirLeads(); window.history.replaceState(null, "", "/"); }
     if (new URLSearchParams(location.search).has("averias")) { $("averiasPanel").classList.remove("hidden"); window.history.replaceState(null, "", "/"); }

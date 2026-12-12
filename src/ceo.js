@@ -171,7 +171,7 @@ export const TOOL_EMPRESA = {
     "Úsala para preguntas como '¿cuánto hemos presupuestado a Serveo este año?', '¿qué presupuestos siguen pendientes?', '¿cuántas horas ha hecho Vasyl este mes?', " +
     "'el presupuesto DAN-DOT-0005 lo han aceptado', '¿qué margen real hemos sacado en la obra de Serveo?' (margen_obras) " +
     "o 'el parte DAN-PT-DOT-0003 es del presupuesto DAN-DOT-0005 y llevó 120 € de material' (vincular_parte, con numero = presupuesto). " +
-    "averias: averías del mes (creadas, aceptadas, resueltas, anuladas con motivo, devueltas). encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. leads: clientes que han llamado al chatbot telefónico (sin contestar, contactados, visitas, presupuestados, ganados, perdidos; cada uno con su WhatsApp preparado). estado_lead: cambia el estado de uno (numero = nombre, teléfono o id; estado = contactado, visita, presupuestado, ganado o perdido; texto = nota opcional). Los importes son sin IVA.",
+    "averias: averías del mes (creadas, aceptadas, resueltas, anuladas con motivo, devueltas). encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. leads: clientes que han llamado a Carolina (el chatbot telefónico) (sin contestar, contactados, visitas, presupuestados, ganados, perdidos; cada uno con su WhatsApp preparado). estado_lead: cambia el estado de uno (numero = nombre, teléfono o id; estado = contactado, visita, presupuestado, ganado o perdido; texto = nota opcional). Los importes son sin IVA.",
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -181,7 +181,7 @@ export const TOOL_EMPRESA = {
       desde: { type: "string", description: "AAAA-MM-DD. Por defecto el 1 de enero del año actual." },
       hasta: { type: "string", description: "AAAA-MM-DD. Por defecto hoy." },
       texto: { type: "string", description: "Filtro opcional: cliente, técnico, empresa (DOTICS/NANS), estado o palabra del título. Vacío = todo." },
-      numero: { type: "string", description: "cambiar_estado: número del presupuesto (ej. DAN-DOT-0005). estado_lead: nombre, teléfono o id del cliente del chatbot. Vacío si no." },
+      numero: { type: "string", description: "cambiar_estado: número del presupuesto (ej. DAN-DOT-0005). estado_lead: nombre, teléfono o id del cliente de Carolina. Vacío si no." },
       estado: { type: "string", description: "cambiar_estado: pendiente, aceptado o rechazado. estado_lead: contactado, visita, presupuestado, ganado o perdido. Vacío si no." },
       parte: { type: "string", description: "vincular_parte: número del parte (ej. DAN-PT-DOT-0003). Vacío si no." },
       coste_material: { type: ["number", "null"], description: "vincular_parte: coste del material de ese parte en euros sin IVA. null si no se cambia." },
@@ -202,7 +202,7 @@ export async function datosEmpresa(env, input, user) {
   if (input?.accion === "encuestas") return { resultado: await resumenEncuestas(env, 6) };
   if (input?.accion === "averias") return { resultado: { ...(await resumenAverias(env, 1)), nota: "Mes en curso. Solo cuenta lo hecho desde DAN (crear, aceptar, resolver con parte, anular, devolver)." } };
   if (input?.accion === "reclamar") return reclamarUno(env, input.numero);
-  if (input?.accion === "leads") { const r = await listaLeads(env, 3); return { resultado: { ...r, leads: r.leads.slice(0, 25).map(({ historial, ...l }) => l), nota: "Clientes del chatbot telefónico. Nunca se escribe al cliente solo: el WhatsApp lo manda una persona." } }; }
+  if (input?.accion === "leads") { const r = await listaLeads(env, 3); return { resultado: { ...r, leads: r.leads.slice(0, 25).map(({ historial, ...l }) => l), nota: "Clientes de Carolina (chatbot telefónico). Nunca se escribe al cliente solo: el WhatsApp lo manda una persona." } }; }
   if (input?.accion === "estado_lead") return cambiarEstadoLead(env, input.numero, input.estado, user, input.texto);
   if (input?.accion === "margen_obras") {
     const r = await margenObras(env, desde, hasta, input?.texto);

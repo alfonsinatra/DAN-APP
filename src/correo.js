@@ -141,7 +141,7 @@ export async function correoTool(env, input, user) {
     const horas = Math.min(168, Math.max(1, Number(input.horas) || 24));
     const r = await mensajesRecientes(env, user, { horas, soloNoLeidos: !!input.solo_no_leidos });
     return { resultado: { horas, n: r.mensajes.length, no_leidos: r.mensajes.filter((m) => !m.leido).length, mensajes: r.mensajes.slice(0, 60), ...(r.errores.length ? { errores: r.errores } : {}),
-      nota: "Di primero lo importante (clientes, presupuestos aceptados o pedidos, pagos y facturas, bancos y Hacienda, quejas, urgencias, proveedores con plazos), después lo demás en una línea. Ignora publicidad y boletines. Los avisos del chatbot (uaeup2019) ya los gestiona DAN solo." } };
+      nota: "Di primero lo importante (clientes, presupuestos aceptados o pedidos, pagos y facturas, bancos y Hacienda, quejas, urgencias, proveedores con plazos), después lo demás en una línea. Ignora publicidad y boletines. Los avisos de Carolina (el chatbot, uaeup2019) ya los gestiona DAN solo: no los cuentes como pendientes." } };
   }
   if (acc === "buscar") {
     const q = String(input.texto || "").replace(/"/g, "").trim();
