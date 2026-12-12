@@ -592,6 +592,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
   if (a === "rrhh") return abrirRRHH("pendientes");
+  if (a === "vacequipo") return abrirRRHH("equipo");
   if (a === "legal") return abrirLegal();
   if (a === "cae") return abrirCAE("resumen");
   if (a === "gastos") return abrirGastos("equipo");
@@ -1415,7 +1416,7 @@ function abrirRRHH(vista) {
 $("rrhhClose").onclick = () => $("rrhhPanel").classList.add("hidden");
 function pintarTabsRRHH() {
   const tabs = fichRol.dueno ? [] : [["mio", "Lo mío"]];
-  if (fichRol.oficina) tabs.push(["pendientes", "Pendientes"], ["equipo", "Equipo"], ["ajustes", "Ajustes"]);
+  if (fichRol.oficina) tabs.push(["pendientes", "Pendientes"], ["equipo", "Vacaciones de todos"], ["ajustes", "Ajustes"]);
   $("rrhhTabs").classList.toggle("hidden", tabs.length < 2);
   if (!tabs.some((t) => t[0] === rrhhVista)) rrhhVista = tabs[0][0];
   $("rrhhTabs").innerHTML = tabs.map(([k, t]) => `<button class="btn stats-tab ${k === rrhhVista ? "active" : ""}" data-k="${k}">${t}</button>`).join("");
@@ -1520,7 +1521,7 @@ function pintarPendientes(lista) {
 }
 function pintarEquipo(d) {
   $("rrhhBody").innerHTML = `<div class="av-acc"><input type="month" id="rrhhMes" value="${escF(d.mes)}"></div>
-    <h4>Vacaciones ${escF(d.mes.slice(0, 4))}</h4>
+    <h4>Vacaciones ${escF(d.mes.slice(0, 4))}: días de cada uno</h4>
     <div class="fich-tabla"><div class="fich-tr rr-tr fich-th"><span>Persona</span><span>Le tocan</span><span>Aceptadas</span><span>Pendientes</span><span>Quedan</span></div>
     ${d.saldos.map((s) => `<div class="fich-tr rr-tr"><span><b>${escF(s.user)}</b></span><span>${hNum(s.cupo)}</span><span>${hNum(s.aprobados)}</span><span>${hNum(s.pendientes)}</span><span>${hNum(s.disponibles)}</span></div>`).join("")}</div>
     <h4>Quién falta en ${escF(nomMes(d.mes))}</h4>
@@ -1904,6 +1905,7 @@ const ACCESOS = [
   { id: "agenda", ico: "📅", txt: "Mi día", ver: () => true, run: () => send("¿Qué tengo hoy?") },
   { id: "carolina", ico: "📞", txt: "Carolina", ver: () => perfilRol.carolina, run: () => abrirLeads() },
   { id: "rrhh", ico: "🗂️", txt: "RR. HH.", ver: () => fichRol.oficina, run: () => abrirRRHH("pendientes"), badge: () => portalAvisos.rrhh || 0 },
+  { id: "vacequipo", ico: "🏖️", txt: "Vacaciones de todos", ver: () => fichRol.oficina, run: () => abrirRRHH("equipo") },
   { id: "fichequipo", ico: "⏱️", txt: "Fichajes equipo", ver: () => fichRol.oficina, run: () => { fichVista = "hoy"; fichDetalle = null; abrirFichajes(); } },
   { id: "cae", ico: "📁", txt: "Plataformas", ver: () => fichRol.oficina, run: () => abrirCAE("resumen"), badge: () => portalAvisos.cae || 0 },
   { id: "legal", ico: "⚖️", txt: "Legal RR. HH.", ver: () => fichRol.oficina, run: () => abrirLegal() },
