@@ -588,6 +588,7 @@ $("btnStats").onclick = (ev) => { ev.stopPropagation(); $("ceoMenu").classList.t
 document.addEventListener("click", (ev) => { if (!ev.target.closest("#ceoMenu")) $("ceoMenu").classList.add("hidden"); });
 $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => {
   $("ceoMenu").classList.add("hidden");
+  desdePortal = false; actualizarVolver();
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
   if (a === "rrhh") return abrirRRHH("pendientes");
@@ -880,6 +881,7 @@ async function cargarAverias(abrir = false) {
     averiasCache = d;
     if (!d.ok && !d.activa) { $("btnAverias").classList.add("hidden"); return; }
     $("btnAverias").classList.remove("hidden");
+    if (typeof pintarBarra === "function" && !document.querySelector('footer [data-acc="averias"]') && barraActual().includes("averias")) pintarBarra();
     const n = (d.averias || []).length;
     $("averiasBadge").textContent = n > 9 ? "9+" : String(n);
     $("averiasBadge").classList.toggle("hidden", !n);
@@ -1339,26 +1341,29 @@ async function ficharPorVoz(tipo) {
 
 // ---------------- Portal del empleado (contenedor de secciones) ----------------
 // Cada sección es una tarjeta del portal que abre su propio panel. Para añadir una nueva, se añade a SECCIONES_PORTAL.
+// El portal es solo lo PERSONAL del trabajador. Lo de oficina (RR. HH., plataformas, legal, fichajes del equipo) va en la barra de su perfil (ver ACCESOS).
 const SECCIONES_PORTAL = [
   { id: "fichajes", ico: "⏱️", tit: "Mis fichajes", txt: "Fichar, ver mis horas y mi registro mensual (PDF)", ver: () => fichRol.ficha, abrir: () => abrirFichajes({ mio: true }) },
   { id: "vacaciones", ico: "🏖️", tit: "Vacaciones y permisos", txt: "Mis días, pedir vacaciones u horas, enviar justificantes y bajas", ver: () => true, abrir: () => abrirRRHH("mio") },
-  { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => fichRol.oficina, abrir: () => abrirRRHH("pendientes") },
-  { id: "cae", ico: "📁", tit: "Plataformas documentales", txt: "Dokify, Nalanda, CTAIMA… documentos, caducidades y qué está subido en cada una", ver: () => fichRol.oficina, abrir: () => abrirCAE() },
-  { id: "legal", ico: "⚖️", tit: "Consultas legales RR. HH.", txt: "Convenio, Estatuto, permisos, vestimenta… con la norma y su enlace oficial", ver: () => fichRol.oficina, abrir: () => abrirLegal() },
-  { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => fichRol.oficina, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
+  { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => false, abrir: () => abrirRRHH("pendientes") },
+  { id: "cae", ico: "📁", tit: "Plataformas documentales", txt: "Dokify, Nalanda, CTAIMA… documentos, caducidades y qué está subido en cada una", ver: () => false, abrir: () => abrirCAE() },
+  { id: "legal", ico: "⚖️", tit: "Consultas legales RR. HH.", txt: "Convenio, Estatuto, permisos, vestimenta… con la norma y su enlace oficial", ver: () => false, abrir: () => abrirLegal() },
+  { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => false, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
 ];
 let portalAvisos = {};
 function abrirPortal() {
   ["fichajePanel", "rrhhPanel", "legalPanel", "caePanel"].forEach((id) => $(id).classList.add("hidden"));
   $("portalPanel").classList.remove("hidden");
   $("portalBody").innerHTML = `<div class="portal-hola">Hola, ${escF(store.name)}.</div><div class="portal-grid">${SECCIONES_PORTAL.filter((s) => s.ver()).map((s) => `<button class="portal-tile" data-s="${s.id}"><span class="portal-ico">${s.ico}</span><b>${escF(s.tit)}</b><span>${escF(s.txt)}</span>${portalAvisos[s.id] ? `<i class="badge">${escF(portalAvisos[s.id])}</i>` : ""}</button>`).join("")}</div>`;
-  $("portalBody").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { $("portalPanel").classList.add("hidden"); SECCIONES_PORTAL.find((s) => s.id === b.dataset.s).abrir(); }));
+  $("portalBody").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { $("portalPanel").classList.add("hidden"); desdePortal = true; SECCIONES_PORTAL.find((s) => s.id === b.dataset.s).abrir(); actualizarVolver(); }));
 }
 $("btnPortal").onclick = abrirPortal;
 $("portalClose").onclick = () => $("portalPanel").classList.add("hidden");
-document.querySelectorAll(".portal-volver").forEach((b) => (b.onclick = () => { if (fichRol.dueno) b.closest(".stats-panel").classList.add("hidden"); else abrirPortal(); }));
+document.querySelectorAll(".portal-volver").forEach((b) => (b.onclick = () => { if (fichRol.dueno || !desdePortal) b.closest(".stats-panel").classList.add("hidden"); else abrirPortal(); }));
 function pintarBadgePortal() {
-  const n = Object.values(portalAvisos).reduce((a, v) => a + (typeof v === "number" ? v : v ? 1 : 0), 0);
+  // Solo cuenta lo que está en su portal (lo de oficina lleva su propio contador en la barra)
+  const n = SECCIONES_PORTAL.filter((s) => s.ver()).reduce((a, s) => { const v = portalAvisos[s.id]; return a + (typeof v === "number" ? v : v ? 1 : 0); }, 0);
+  if (typeof badgesBarra === "function") badgesBarra();
   $("portalBadge").textContent = n > 9 ? "9+" : String(n);
   $("portalBadge").classList.toggle("hidden", !n);
 }
@@ -1723,6 +1728,110 @@ function formPlatCAE(p, donde) {
   if (p) f.querySelector("#cpB").onclick = async () => { if (!confirm(`¿Quitar ${p.nombre} de la lista?`)) return; try { await api("/api/cae/plataforma-borrar", { id: p.id }); cargarCAE(true); } catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; } };
 }
 
+// ---------------- Barra de accesos por perfil (personalizable) ----------------
+// Cada persona tiene la barra de su perfil (técnico, oficina/RR. HH., dirección) y puede elegir y ordenar sus iconos
+// desde «⋯ Más → Personalizar». Se guarda en su perfil (KV pref:<usuario>), así la ve igual en todos sus dispositivos.
+let barraUsuario = null, desdePortal = false, perfilRol = { admin: false, carolina: false };
+const ACCESOS = [
+  { id: "talk", ico: "🎙️", txt: "Hablar", ver: () => true },
+  { id: "write", ico: "⌨️", txt: "Escribir", ver: () => true },
+  { id: "photo", ico: "📷", txt: "Foto / PDF", ver: () => true },
+  { id: "parte", ico: "📋", txt: "Parte", ver: () => true },
+  { id: "averias", ico: "🔧", txt: "Averías", ver: () => averiasCache && (averiasCache.ok || averiasCache.activa), run: () => abrirAverias(), badge: () => +($("averiasBadge").classList.contains("hidden") ? 0 : $("averiasBadge").textContent.replace("+", "")) || 0 },
+  { id: "agenda", ico: "📅", txt: "Mi día", ver: () => true, run: () => send("¿Qué tengo hoy?") },
+  { id: "carolina", ico: "📞", txt: "Carolina", ver: () => perfilRol.carolina, run: () => abrirLeads() },
+  { id: "rrhh", ico: "🗂️", txt: "RR. HH.", ver: () => fichRol.oficina, run: () => abrirRRHH("pendientes"), badge: () => portalAvisos.rrhh || 0 },
+  { id: "fichequipo", ico: "⏱️", txt: "Fichajes equipo", ver: () => fichRol.oficina, run: () => { fichVista = "hoy"; fichDetalle = null; abrirFichajes(); } },
+  { id: "cae", ico: "📁", txt: "Plataformas", ver: () => fichRol.oficina, run: () => abrirCAE("resumen"), badge: () => portalAvisos.cae || 0 },
+  { id: "legal", ico: "⚖️", txt: "Legal RR. HH.", ver: () => fichRol.oficina, run: () => abrirLegal() },
+  { id: "fichar", ico: "🕗", txt: "Fichar", ver: () => fichRol.ficha, run: () => abrirFichajes({ mio: true }) },
+  { id: "vacaciones", ico: "🏖️", txt: "Mis vacaciones", ver: () => !fichRol.dueno, run: () => abrirRRHH("mio") },
+  { id: "portal", ico: "👤", txt: "Mi portal", ver: () => !fichRol.dueno, run: () => abrirPortal() },
+  { id: "conduccion", ico: "🚐", txt: "Conducción", ver: () => true, run: () => $("btnConduccion").click() },
+];
+// Perfil: oficina pura (Sandra) = gestiona RR. HH. y no es técnico ni la dirección
+const perfilOficina = () => fichRol.oficina && !perfilRol.admin && !fichRol.ficha;
+function barraDefecto() {
+  if (perfilOficina()) return ["talk", "write", "rrhh", "fichequipo", "cae", "legal"];
+  return ["talk", "photo", "write", "parte"];
+}
+const accesosDisponibles = () => ACCESOS.filter((a) => a.ver());
+function barraActual() {
+  const disp = new Set(accesosDisponibles().map((a) => a.id));
+  const b = (barraUsuario || barraDefecto()).filter((id) => disp.has(id));
+  return b.length ? b : ["talk", "write"];
+}
+function pintarBarra() {
+  const cont = document.querySelector("footer .actions");
+  document.body.classList.toggle("perfil-oficina", perfilOficina());
+  cont.querySelectorAll(".acc-extra, #btnMas").forEach((b) => b.remove());
+  cont.querySelectorAll("[data-acc]").forEach((b) => b.classList.add("hidden"));
+  const ids = barraActual();
+  for (const id of ids) {
+    let b = cont.querySelector(`[data-acc="${id}"]`);
+    if (!b) {
+      const a = ACCESOS.find((x) => x.id === id);
+      b = document.createElement("button"); b.className = "btn action acc-extra"; b.dataset.acc = id;
+      b.innerHTML = `<span class="ico">${a.ico}</span><span>${escF(a.txt)}</span><i class="badge acc-badge hidden"></i>`;
+      b.onclick = () => { releaseMic(); desdePortal = false; actualizarVolver(); a.run(); };
+    }
+    b.classList.remove("hidden"); cont.appendChild(b);
+  }
+  const mas = document.createElement("button"); mas.id = "btnMas"; mas.className = "btn action acc-extra";
+  mas.innerHTML = `<span class="ico">⋯</span><span>Más</span>`; mas.onclick = () => abrirMas(); cont.appendChild(mas);
+  const n = ids.length + 1;
+  cont.style.gridTemplateColumns = `repeat(${n <= 5 ? n : Math.ceil(n / 2)}, 1fr)`;
+  badgesBarra();
+}
+function badgesBarra() {
+  document.querySelectorAll("footer .acc-extra[data-acc]").forEach((b) => {
+    const a = ACCESOS.find((x) => x.id === b.dataset.acc); const i = b.querySelector(".acc-badge");
+    if (!a?.badge || !i) return; const n = a.badge(); i.textContent = n > 9 ? "9+" : String(n); i.classList.toggle("hidden", !n);
+  });
+}
+function actualizarVolver() { document.querySelectorAll(".portal-volver").forEach((b) => b.classList.toggle("hidden", fichRol.dueno || !desdePortal)); }
+function abrirMas() {
+  releaseMic();
+  const enBarra = new Set(barraActual());
+  $("masTit").textContent = "Más";
+  $("masBody").innerHTML = `<div class="mas-grid">${accesosDisponibles().filter((a) => !enBarra.has(a.id)).map((a) => `<button class="btn mas-item" data-id="${a.id}"><span class="ico">${a.ico}</span><span>${escF(a.txt)}</span></button>`).join("")}</div>
+    <button class="btn primary fich-grande" id="masPers">⚙️ Personalizar mi barra</button>`;
+  $("masBody").querySelectorAll(".mas-item").forEach((b) => (b.onclick = () => { $("masPanel").classList.add("hidden"); usarAcceso(b.dataset.id); }));
+  $("masPers").onclick = personalizarBarra;
+  $("masPanel").classList.remove("hidden");
+}
+function usarAcceso(id) {
+  desdePortal = false; actualizarVolver();
+  const a = ACCESOS.find((x) => x.id === id); if (a.run) return a.run();
+  $(({ talk: "btnTalk", write: "btnWrite", photo: "btnPhoto", parte: "btnParte" })[id]).click();
+}
+$("masClose").onclick = () => $("masPanel").classList.add("hidden");
+$("masPanel").onclick = (ev) => { if (ev.target.id === "masPanel") $("masPanel").classList.add("hidden"); };
+function personalizarBarra() {
+  let sel = barraActual().slice();
+  const pintar = () => {
+    const disp = accesosDisponibles();
+    $("masTit").textContent = "⚙️ Mi barra";
+    $("masBody").innerHTML = `<div class="small mas-ayuda">Marca los iconos que quieres tener abajo y ordénalos con las flechas. El resto queda en «⋯ Más».</div>
+      ${[...sel.map((id) => disp.find((a) => a.id === id)), ...disp.filter((a) => !sel.includes(a.id))].map((a) => { const i = sel.indexOf(a.id);
+        return `<div class="mas-fila ${i >= 0 ? "on" : ""}"><label><input type="checkbox" data-id="${a.id}" ${i >= 0 ? "checked" : ""}> <span class="ico">${a.ico}</span> ${escF(a.txt)}</label>
+        ${i >= 0 ? `<span><button class="btn fich-mini mas-mov" data-id="${a.id}" data-d="-1" ${i === 0 ? "disabled" : ""}>▲</button><button class="btn fich-mini mas-mov" data-id="${a.id}" data-d="1" ${i === sel.length - 1 ? "disabled" : ""}>▼</button></span>` : ""}</div>`; }).join("")}
+      <div class="av-acc"><button class="btn primary" id="masGuardar">Guardar</button><button class="btn" id="masDefecto">La de mi perfil</button></div><div id="masMsg" class="small"></div>`;
+    $("masBody").querySelectorAll("input[type=checkbox]").forEach((c) => (c.onchange = () => { sel = c.checked ? [...sel, c.dataset.id] : sel.filter((x) => x !== c.dataset.id); pintar(); }));
+    $("masBody").querySelectorAll(".mas-mov").forEach((b) => (b.onclick = () => { const i = sel.indexOf(b.dataset.id), j = i + +b.dataset.d; [sel[i], sel[j]] = [sel[j], sel[i]]; pintar(); }));
+    $("masGuardar").onclick = () => guardarBarra(sel.length ? sel : ["talk"]);
+    $("masDefecto").onclick = () => guardarBarra(null);
+  };
+  pintar();
+}
+async function guardarBarra(b) {
+  try { await api("/api/prefs", { barra: b }); barraUsuario = b; localStorage.setItem("dan_barra", JSON.stringify(b)); pintarBarra(); $("masPanel").classList.add("hidden"); }
+  catch (e) { $("masMsg").textContent = "⚠️ " + e.message; }
+}
+try { barraUsuario = JSON.parse(localStorage.getItem("dan_barra") || "null"); } catch {}
+new MutationObserver(badgesBarra).observe($("averiasBadge"), { childList: true, attributes: true });
+new MutationObserver(badgesBarra).observe($("portalBadge"), { childList: true, attributes: true });
+
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
   const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel", "caePanel"].map((id) => document.getElementById(id)).filter(Boolean);
@@ -1909,7 +2018,7 @@ function renderHistory() {
   log.innerHTML = "";
   document.body.classList.toggle("reading", history.length > 0 && history.at(-1).role === "assistant");
   if (!history.length) {
-    log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b>, <b>Foto / PDF</b> o <b>Escribir</b>.</div>`;
+    log.innerHTML = `<div class="empty">Hola${store.name ? ", " + escapeHtml(store.name) : ""}. Soy DAN.<br>Pulsa <b>Hablar</b> o <b>Escribir</b>, o usa los botones de abajo.</div>`;
     mostrarAgendaHoy();
     return;
   }
@@ -2546,7 +2655,7 @@ $("btnLogout").onclick = () => logout();
 
 // ---------------- Acceso ----------------
 function logout() {
-  store.token = null;
+  store.token = null; barraUsuario = null; localStorage.removeItem("dan_barra");
   stopSpeaking();
   $("btnStats").classList.add("hidden");
   $("btnAverias").classList.add("hidden");
@@ -2593,7 +2702,9 @@ async function start() {
     fichRol = { ficha: !!s.ficha, oficina: !!s.fichajes_oficina };
     fichRol.dueno = !!s.admin && !s.ficha; // el dueño no es empleado: sin portal, supervisa desde 👑
     $("btnPortal").classList.toggle("hidden", fichRol.dueno);
-    document.querySelectorAll(".portal-volver").forEach((b) => b.classList.toggle("hidden", fichRol.dueno));
+    perfilRol = { admin: !!s.admin, carolina: !!s.carolina };
+    if ("barra" in s) { barraUsuario = s.barra; localStorage.setItem("dan_barra", JSON.stringify(s.barra)); }
+    actualizarVolver(); pintarBarra();
     refrescarPortal();
     if (new URLSearchParams(location.search).has("cae") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirCAE("resumen"); }
     if (new URLSearchParams(location.search).has("legal") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirLegal(); }

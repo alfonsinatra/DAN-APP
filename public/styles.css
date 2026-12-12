@@ -388,3 +388,20 @@ label.rr-adj input[type=file][data-adj] { display: none; }
 .cae-form label { justify-content: flex-start; text-align: left; }
 .cae-form label input[type=date] { flex: 1; }
 .cae-puede > * { min-width: 0; }
+
+/* Barra de accesos por perfil y «Más» */
+.btn.action { position: relative; }
+.acc-badge { position: absolute; top: 4px; right: 6px; font-style: normal; }
+body.perfil-oficina #btnAverias, body.perfil-oficina #btnConduccion { display: none !important; }
+.mas-panel { position: fixed; inset: 0; z-index: 45; display: flex; align-items: flex-end; justify-content: center; background: rgba(2, 6, 14, .7); }
+.mas-panel.hidden { display: none; }
+.mas-box { width: 100%; max-width: 560px; max-height: 80dvh; overflow-y: auto; background: #08162a; border: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 12px 14px calc(14px + env(safe-area-inset-bottom)); }
+.mas-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
+.mas-item { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 72px; justify-content: center; font-size: 13px; }
+.mas-item .ico { font-size: 24px; }
+.mas-ayuda { margin: 6px 0 10px; opacity: .85; }
+.mas-fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; margin: 5px 0; border-radius: 12px; border: 1px solid rgba(120,180,255,.18); background: rgba(10,25,45,.5); }
+.mas-fila.on { border-color: rgba(92,200,255,.55); }
+.mas-fila label { display: flex; align-items: center; gap: 8px; flex: 1; }
+.mas-fila .ico { font-size: 20px; }
+.mas-fila > span { display: flex; gap: 4px; }

@@ -74,7 +74,21 @@ export default {
       if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
       const user = await checkToken(request, env);
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
-      if (url.pathname === "/api/status") return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user) });
+      if (url.pathname === "/api/status") {
+        const pref = env.DAN_KV ? await env.DAN_KV.get(`pref:${user.toLowerCase()}`, "json").catch(() => null) : null;
+        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), barra: pref?.barra || null });
+      }
+      // Preferencias de la persona (su barra de accesos), guardadas en su perfil para todos sus dispositivos
+      if (url.pathname === "/api/prefs") {
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        const b = await request.json().catch(() => ({}));
+        const k = `pref:${user.toLowerCase()}`; const pref = (await env.DAN_KV.get(k, "json")) || {};
+        if ("barra" in b) {
+          pref.barra = Array.isArray(b.barra) ? [...new Set(b.barra.map((x) => String(x).replace(/[^\w]/g, "").slice(0, 20)).filter(Boolean))].slice(0, 12) : null;
+          await env.DAN_KV.put(k, JSON.stringify(pref));
+        }
+        return json(pref);
+      }
       if (url.pathname.startsWith("/api/ceo/")) {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);

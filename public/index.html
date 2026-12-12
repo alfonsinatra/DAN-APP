@@ -77,10 +77,10 @@
     </div>
     <button id="btnStopVoice" class="btn stop-voice hidden">⏹ Callar a DAN</button>
     <div class="actions">
-      <button id="btnTalk" class="btn action"><span class="ico">🎙️</span><span>Hablar</span></button>
-      <button id="btnPhoto" class="btn action"><span class="ico">📷</span><span>Foto / PDF</span></button>
-      <button id="btnWrite" class="btn action"><span class="ico">⌨️</span><span>Escribir</span></button>
-      <button id="btnParte" class="btn action"><span class="ico">📋</span><span>Parte</span></button>
+      <button id="btnTalk" class="btn action" data-acc="talk"><span class="ico">🎙️</span><span>Hablar</span></button>
+      <button id="btnPhoto" class="btn action" data-acc="photo"><span class="ico">📷</span><span>Foto / PDF</span></button>
+      <button id="btnWrite" class="btn action" data-acc="write"><span class="ico">⌨️</span><span>Escribir</span></button>
+      <button id="btnParte" class="btn action" data-acc="parte"><span class="ico">📋</span><span>Parte</span></button>
     </div>
     <input id="fileInput" type="file" accept="image/*,application/pdf,.pdf" hidden>
     <input id="parteFotoInput" type="file" accept="image/*" multiple hidden>
@@ -111,6 +111,12 @@
     <button data-a="trello">🔧 <span>Comprobar conexión con Trello</span></button>
     <button data-a="resumen">📧 <span>Enviarme el resumen semanal</span></button>
     <button data-a="correo_conectar">🔗 <span>Conectar mi correo de Microsoft</span></button>
+  </div>
+  <div id="masPanel" class="mas-panel hidden" role="dialog" aria-label="Más funciones">
+    <div class="mas-box">
+      <div class="stats-head"><b id="masTit">Más</b><button id="masClose" class="icon-btn" aria-label="Cerrar">✕</button></div>
+      <div id="masBody"></div>
+    </div>
   </div>
   <section id="averiasPanel" class="stats-panel hidden" aria-label="Averías pendientes">
     <div class="stats-head">
