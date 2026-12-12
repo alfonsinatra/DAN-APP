@@ -310,57 +310,169 @@ function dibujarMarca(m, S, t, dpr) {
 
 // ---- Navidad: trineo con renos en neón que cruza por encima y entra en el núcleo, y regalos que salen de él ----
 function neon(color, dpr, ancho = 1.6) { lctx.strokeStyle = `rgb(${color})`; lctx.lineWidth = ancho * dpr; lctx.shadowColor = `rgb(${color})`; lctx.shadowBlur = 9 * dpr; lctx.lineCap = "round"; lctx.lineJoin = "round"; }
+// ---- sprite del trineo (coordenadas locales, mirando a la derecha; unidad ≈ 1px a escala 1) ----
+const TRINEO_RENOS = [ // [x, y, fase]
+  [238, -66, 0.0],
+  [184, -44, 1.1], [172, -72, 2.3],
+  [124, -26, 0.6], [112, -54, 1.8],
+  [64, -8, 2.9], [52, -36, 0.3],
+];
+function trineoPierna(p, x, y, a1, l1, a2, l2) {
+  // a = ángulo desde la vertical hacia delante (+x)
+  const kx = x + Math.sin(a1) * l1, ky = y + Math.cos(a1) * l1;
+  const hx = kx + Math.sin(a2) * l2, hy = ky + Math.cos(a2) * l2;
+  p.moveTo(x, y); p.lineTo(kx, ky); p.lineTo(hx, hy);
+}
+function pintarTrineo(ctx, t, glow, AZ, NA) {
+  const cuerpo = new Path2D(), patas = new Path2D(), cuernos = new Path2D(), riendas = new Path2D();
+  const narices = [];
+  const enganches = [];
+  for (const [x0, y0, fase] of TRINEO_RENOS) {
+    const p = t * 9 + fase;            // ciclo de galope
+    const s = Math.sin(p), c = Math.cos(p);
+    const x = x0, y = y0 - s * 3.2;
+    const inc = -0.12 + c * 0.1;        // cabeceo del cuerpo
+    const ci = Math.cos(inc), si = Math.sin(inc);
+    const K = 0.82, P = (lx, ly) => [x + (lx * ci - ly * si) * K, y + (lx * si + ly * ci) * K];
+    // cuerpo
+    const [bx, by] = P(0, 0);
+    cuerpo.ellipse(bx, by, 19 * K, 7.5 * K, inc, 0, Math.PI * 2);
+    // pecho + cuello
+    let q = [P(7, -6), P(16, -13), P(21, -19), P(27, -17), P(21, -4), P(15, 6)];
+    cuerpo.moveTo(...q[0]); for (const v of q.slice(1)) cuerpo.lineTo(...v); cuerpo.closePath();
+    // cabeza con hocico
+    const [hx, hy] = P(26, -19);
+    cuerpo.moveTo(hx + 9, hy); cuerpo.ellipse(hx + 2, hy + 1, 7.5 * K, 3.6 * K, inc + 0.3, 0, Math.PI * 2);
+    // oreja
+    q = [P(22, -21), P(17, -26), P(25, -22)]; cuerpo.moveTo(...q[0]); cuerpo.lineTo(...q[1]); cuerpo.lineTo(...q[2]); cuerpo.closePath();
+    // cola
+    q = [P(-17, -4), P(-25, -11), P(-18, 1)]; cuerpo.moveTo(...q[0]); cuerpo.lineTo(...q[1]); cuerpo.lineTo(...q[2]); cuerpo.closePath();
+    // cuernos
+    const [ax, ay] = P(23, -22);
+    const ram = (dx, dy) => { const [ex, ey] = P(23 + dx, -22 + dy); return [ex, ey]; };
+    cuernos.moveTo(ax, ay); cuernos.quadraticCurveTo(...ram(-10, -6), ...ram(-14, -18));
+    cuernos.moveTo(...ram(-6, -6)); cuernos.lineTo(...ram(-2, -14));
+    cuernos.moveTo(...ram(-11, -11)); cuernos.lineTo(...ram(-8, -19));
+    cuernos.moveTo(...ram(-12, -9)); cuernos.lineTo(...ram(-20, -12));
+    cuernos.moveTo(ax + 1, ay); cuernos.quadraticCurveTo(...ram(-3, -9), ...ram(-1, -17));
+    cuernos.moveTo(...ram(-2, -10)); cuernos.lineTo(...ram(4, -14));
+    // patas: salto (delanteras plegadas hacia delante, traseras estiradas atrás) que se cierra y abre
+    const abre = (s + 1) / 2;           // 0 recogido, 1 estirado
+    const [fx, fy] = P(12, 3), [tx, ty] = P(-13, 2);
+    trineoPierna(patas, fx, fy, 0.9 + abre * 0.9, 10, 0.2 + abre * 1.8, 10);
+    trineoPierna(patas, fx - 3, fy, 0.6 + abre * 0.8, 10, -0.1 + abre * 1.6, 10);
+    trineoPierna(patas, tx, ty, -0.3 - abre * 1.0, 11, -1.4 - abre * 0.6 + 0.5, 11);
+    trineoPierna(patas, tx + 3, ty, -0.1 - abre * 0.9, 11, -1.2 - abre * 0.6 + 0.6, 11);
+    narices.push(P(34, -17));
+    enganches.push(P(6, -3));
+  }
+  // ---- trineo ----
+  const tb = Math.sin(t * 4.5) * 2.5;  // balanceo suave
+  const tri = new Path2D();
+  // caja con respaldo curvo
+  tri.moveTo(-146, -40 + tb);
+  tri.bezierCurveTo(-158, -46 + tb, -164, -30 + tb, -152, -26 + tb);
+  tri.bezierCurveTo(-148, -10 + tb, -146, 2 + tb, -134, 8 + tb);
+  tri.lineTo(-62, 8 + tb);
+  tri.bezierCurveTo(-48, 6 + tb, -40, -6 + tb, -36, -16 + tb);
+  tri.bezierCurveTo(-34, -24 + tb, -42, -26 + tb, -46, -20 + tb);
+  tri.bezierCurveTo(-52, -10 + tb, -66, -12 + tb, -80, -14 + tb);
+  tri.lineTo(-126, -14 + tb);
+  tri.bezierCurveTo(-134, -18 + tb, -136, -36 + tb, -146, -40 + tb);
+  tri.closePath();
+  const pat = new Path2D(); // patines con rizo delantero y puntales
+  pat.moveTo(-150, 24 + tb); pat.lineTo(-40, 24 + tb);
+  pat.bezierCurveTo(-24, 24 + tb, -18, 10 + tb, -26, 4 + tb);
+  pat.bezierCurveTo(-32, 0 + tb, -38, 8 + tb, -32, 12 + tb);
+  pat.moveTo(-160, 30 + tb); pat.lineTo(-52, 30 + tb);
+  pat.moveTo(-128, 8 + tb); pat.lineTo(-132, 30 + tb);
+  pat.moveTo(-72, 8 + tb); pat.lineTo(-76, 30 + tb);
+  // Papá Noel (naranja): cuerpo, cabeza, gorro con borla, brazo con riendas
+  const pn = new Path2D();
+  pn.moveTo(-116, -14 + tb); pn.bezierCurveTo(-118, -36 + tb, -108, -48 + tb, -96, -48 + tb);
+  pn.bezierCurveTo(-86, -48 + tb, -80, -36 + tb, -82, -14 + tb); pn.closePath();
+  pn.moveTo(-89, -56 + tb); pn.arc(-96, -56 + tb, 7, 0, Math.PI * 2);
+  const borla = Math.sin(t * 6) * 3;
+  pn.moveTo(-103, -60 + tb); pn.quadraticCurveTo(-104, -74 + tb, -120 + borla * 0.3, -70 + tb + borla); pn.lineTo(-89, -61 + tb); pn.closePath();
+  pn.moveTo(-117 + borla * 0.3, -70 + tb + borla); pn.arc(-120 + borla * 0.3, -70 + tb + borla, 3.2, 0, Math.PI * 2);
+  const barba = new Path2D(); barba.moveTo(-102, -53 + tb); barba.quadraticCurveTo(-100, -40 + tb, -92, -40 + tb); barba.quadraticCurveTo(-88, -46 + tb, -89, -53 + tb); barba.closePath();
+  const brazo = new Path2D(); brazo.moveTo(-90, -36 + tb); brazo.quadraticCurveTo(-78, -30 + tb, -66, -34 + tb);
+  // saco con regalos
+  const saco = new Path2D();
+  saco.moveTo(-142, -30 + tb); saco.bezierCurveTo(-150, -56 + tb, -122, -66 + tb, -116, -44 + tb);
+  saco.bezierCurveTo(-114, -34 + tb, -118, -28 + tb, -124, -26 + tb); saco.closePath();
+  saco.rect(-114, -40 + tb, 9, 9);
+  // riendas: de la mano a cada reno, ondulando
+  for (let i = 0; i < enganches.length; i++) {
+    const [ex, ey] = enganches[i];
+    const mx = (-66 + ex) / 2, my = (-34 + tb + ey) / 2 + 10 + Math.sin(t * 7 + i) * 3;
+    riendas.moveTo(-66, -34 + tb); riendas.quadraticCurveTo(mx, my, ex, ey);
+  }
+  // ---- pintar en neón ----
+  const az = `rgb(${AZ})`, na = `rgb(${NA})`;
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.shadowColor = az; ctx.shadowBlur = glow;
+  ctx.strokeStyle = `rgba(${AZ},.55)`; ctx.lineWidth = 1; ctx.stroke(riendas);
+  ctx.fillStyle = `rgba(${AZ},.92)`; ctx.fill(cuerpo); ctx.fill(tri, "nonzero");
+  ctx.strokeStyle = az; ctx.lineWidth = 2.6; ctx.stroke(patas); ctx.lineWidth = 3; ctx.stroke(pat);
+  ctx.lineWidth = 1.8; ctx.stroke(cuernos);
+  // brillo interior (tubo de neón)
+  ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(225,248,255,.9)"; ctx.lineWidth = 1.1; ctx.stroke(patas); ctx.stroke(pat);
+  ctx.lineWidth = 0.9; ctx.stroke(tri);
+  ctx.shadowColor = na; ctx.shadowBlur = glow;
+  ctx.fillStyle = `rgba(${NA},.95)`; ctx.fill(pn); ctx.fill(saco);
+  ctx.strokeStyle = na; ctx.lineWidth = 3.2; ctx.stroke(brazo);
+  ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,236,210,.9)"; ctx.lineWidth = 0.9; ctx.stroke(pn); ctx.stroke(saco);
+  ctx.fillStyle = "rgba(255,240,225,.95)"; ctx.fill(barba);
+  // nariz del reno que va delante
+  const [nx, ny] = narices[0];
+  ctx.shadowColor = na; ctx.shadowBlur = glow * 1.6; ctx.fillStyle = "rgb(255,190,120)";
+  ctx.beginPath(); ctx.arc(nx, ny, 2.6 + Math.sin(t * 10) * 0.6, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function estrella4(x, y, r) { lctx.moveTo(x, y - r); lctx.quadraticCurveTo(x, y, x + r, y); lctx.quadraticCurveTo(x, y, x, y + r); lctx.quadraticCurveTo(x, y, x - r, y); lctx.quadraticCurveTo(x, y, x, y - r); }
 function dibujarTrineo(tr, S, t, dpr) {
-  const dur = 2.8, f = t / dur;
-  if (f >= 1) { absorb = Math.min(0.9, absorb + 0.4); flashes.push({ x: C, y: C, a: 1, color: AZUL, grande: true }); flashes.push({ x: C, y: C, a: 0.8, color: NARANJA, grande: true }); return false; }
-  // Curva: entra por un lado alto, cruza por encima del núcleo y cae en espiral hacia el centro
+  const dur = 3.4, f = t / dur;
+  tr.est = tr.est || [];
+  if (f >= 1) {
+    if (!tr.fin) { tr.fin = true; absorb = Math.min(0.9, absorb + 0.45); flashes.push({ x: C, y: C, a: 1, color: AZUL, grande: true }); flashes.push({ x: C, y: C, a: 0.8, color: NARANJA, grande: true }); }
+  }
+  // Curva: entra por un lado alto, cruza por encima del núcleo y cae hacia el centro
   const dir = tr.izq ? 1 : -1;
-  const p0 = { x: C - dir * 0.5, y: 0.2 }, p1 = { x: C + dir * 0.1, y: -0.02 }, p2 = { x: C + dir * 0.42, y: 0.3 }, p3 = { x: C, y: C };
-  const e = f < 0.75 ? f / 0.75 * 0.8 : 0.8 + (f - 0.75) / 0.25 * 0.2;
+  const p0 = { x: C - dir * 0.62, y: 0.3 }, p1 = { x: C + dir * 0.05, y: 0.1 }, p2 = { x: C + dir * 0.42, y: 0.3 }, p3 = { x: C, y: C };
+  const e = Math.min(1, f < 0.72 ? f / 0.72 * 0.78 : 0.78 + (f - 0.72) / 0.28 * 0.22);
   const b = (a, b2, c, d, u) => (1 - u) ** 3 * a + 3 * (1 - u) ** 2 * u * b2 + 3 * (1 - u) * u * u * c + u ** 3 * d;
   const x = b(p0.x, p1.x, p2.x, p3.x, e) * S, y = b(p0.y, p1.y, p2.y, p3.y, e) * S;
-  const x2 = b(p0.x, p1.x, p2.x, p3.x, Math.min(1, e + 0.01)) * S, y2 = b(p0.y, p1.y, p2.y, p3.y, Math.min(1, e + 0.01)) * S;
-  // De pie siempre: solo se inclina un poco según baje o suba, y mira hacia donde va
-  const vx = x2 - x, vy = y2 - y, haciaDer = vx >= 0;
-  const ang = Math.max(-0.45, Math.min(0.45, Math.atan2(vy, Math.abs(vx) || 0.001)));
-  const esc = S * 0.0036 * (1 - Math.max(0, f - 0.7) / 0.3 * 0.85);
+  const e2 = Math.min(1, e + 0.01);
+  const vx = b(p0.x, p1.x, p2.x, p3.x, e2) * S - x, vy = b(p0.y, p1.y, p2.y, p3.y, e2) * S - y;
+  const haciaDer = e < 1 ? vx >= 0 : dir > 0;
+  const ang = Math.max(-0.4, Math.min(0.4, Math.atan2(vy, Math.abs(vx) || 0.001)));
+  const esc = S * 0.0014 * (1 - Math.max(0, f - 0.68) / 0.32 * 0.9);
   lctx.save();
-  lctx.globalAlpha = linksAlpha * Math.min(1, f * 6);
-  // estela de estrellitas
-  for (let k = 1; k <= 6; k++) {
-    const u = Math.max(0, e - k * 0.025);
-    const sx = b(p0.x, p1.x, p2.x, p3.x, u) * S, sy = b(p0.y, p1.y, p2.y, p3.y, u) * S;
-    lctx.fillStyle = `rgba(${k % 2 ? AZUL : NARANJA},${0.7 - k * 0.1})`; lctx.shadowColor = `rgb(${AZUL})`; lctx.shadowBlur = 6 * dpr;
-    lctx.beginPath(); lctx.arc(sx, sy + Math.sin(t * 20 + k) * 2 * dpr, (2.2 - k * 0.25) * dpr, 0, 7); lctx.fill();
+  if (f < 1) {
+    lctx.globalAlpha = linksAlpha * Math.min(1, f * 5);
+    lctx.translate(x, y); lctx.scale(haciaDer ? esc : -esc, esc); lctx.rotate(ang); lctx.translate(-50, 20);
+    // estela de estrellas que sale de los patines
+    if (Math.random() < 0.85) {
+      const m = lctx.getTransform(), q = m.transformPoint(new DOMPoint(-150 - Math.random() * 10, 26 + (Math.random() - 0.5) * 14));
+      tr.est.push({ x: q.x + (Math.random() - 0.5) * 6 * dpr, y: q.y, t0: t, r: (2 + Math.random() * 3.5) * dpr, c: Math.random() < 0.75 ? AZUL : NARANJA, vy: (0.5 + Math.random()) * dpr });
+    }
+    pintarTrineo(lctx, t, 8 * dpr, AZUL, NARANJA);
   }
-  lctx.translate(x, y); lctx.scale(haciaDer ? esc : -esc, esc); lctx.rotate(ang);
-  const salto = Math.sin(t * 14) * 2;
-  // trineo (curvas en neón naranja) con saco
-  neon(NARANJA, dpr / esc * 1.1);
-  lctx.beginPath(); lctx.moveTo(-58, 8); lctx.quadraticCurveTo(-60, 16, -50, 16); lctx.lineTo(-14, 16); lctx.quadraticCurveTo(-6, 16, -4, 10); lctx.stroke(); // patín
-  lctx.beginPath(); lctx.moveTo(-52, 10); lctx.lineTo(-54, -6); lctx.lineTo(-26, -6); lctx.quadraticCurveTo(-16, -6, -14, 2); lctx.lineTo(-14, 10); lctx.closePath(); lctx.stroke(); // caja
-  neon(AZUL, dpr / esc * 1.1);
-  lctx.beginPath(); lctx.arc(-44, -12, 8, Math.PI, 0); lctx.lineTo(-36, -6); lctx.lineTo(-52, -6); lctx.closePath(); lctx.stroke(); // saco
-  // riendas
-  lctx.globalAlpha *= 0.7; lctx.beginPath(); lctx.moveTo(-16, -2); lctx.quadraticCurveTo(0, -10 + salto, 18, -6 + salto); lctx.stroke(); lctx.globalAlpha /= 0.7;
-  // dos renos en neón azul
-  for (const [dx, fase] of [[22, 0], [50, 1.4]]) {
-    const yy = Math.sin(t * 14 + fase) * 2.5;
-    lctx.save(); lctx.translate(dx, yy);
-    lctx.beginPath(); lctx.ellipse(0, 0, 10, 5, 0, 0, 7); lctx.stroke(); // cuerpo
-    lctx.beginPath(); lctx.moveTo(8, -3); lctx.lineTo(13, -10); lctx.stroke(); // cuello
-    lctx.beginPath(); lctx.arc(15, -11, 3, 0, 7); lctx.stroke(); // cabeza
-    lctx.beginPath(); lctx.moveTo(14, -14); lctx.lineTo(12, -20); lctx.moveTo(13, -17); lctx.lineTo(9, -19); lctx.moveTo(16, -14); lctx.lineTo(19, -20); lctx.moveTo(18, -18); lctx.lineTo(22, -19); lctx.stroke(); // cuernos
-    const pata = Math.sin(t * 18 + fase) * 4;
-    lctx.beginPath(); lctx.moveTo(-6, 4); lctx.lineTo(-8 - pata, 11); lctx.moveTo(6, 4); lctx.lineTo(8 + pata, 11); lctx.stroke(); // patas
-    lctx.restore();
-  }
-  // nariz roja del primero
-  lctx.fillStyle = "rgb(255,70,70)"; lctx.shadowColor = "rgb(255,70,70)"; lctx.shadowBlur = 10 * dpr / esc;
-  lctx.beginPath(); lctx.arc(50 + 18, -11 + Math.sin(t * 14 + 1.4) * 2.5, 1.8, 0, 7); lctx.fill();
+  lctx.restore();
+  // estrellas: titilan, caen un poco y se apagan
+  lctx.save();
+  tr.est = tr.est.filter((st) => {
+    const v = t - st.t0; if (v > 1.1) return false;
+    const a = (1 - v / 1.1) * (0.55 + 0.45 * Math.sin(v * 26 + st.r));
+    lctx.globalAlpha = linksAlpha * a; lctx.fillStyle = `rgb(${st.c})`; lctx.shadowColor = `rgb(${st.c})`; lctx.shadowBlur = 6 * dpr;
+    lctx.beginPath(); estrella4(st.x, st.y + v * 14 * st.vy, st.r * (1 - v * 0.4)); lctx.fill();
+    return true;
+  });
   lctx.restore();
   lctx.shadowBlur = 0;
-  return true;
+  return f < 1 || tr.est.length > 0;
 }
 function dibujarRegalo(g, S, t, dpr) {
   const dur = 1.6, f = t / dur;
@@ -409,10 +521,10 @@ function drawLinks(now) {
     if (thinking && s >= nextTrineo) { const izq = Math.random() < 0.5; trineos.push({ t0: s, izq }); nextTrineo = s + 4 + Math.random() * 2; }
     if (thinking && s >= nextRegalo && regalos.length < 6) { regalos.push({ t0: s, a: Math.random() * Math.PI * 2, color: Math.random() < 0.5 ? AZUL : NARANJA, giro: (Math.random() - 0.5) * 4 }); nextRegalo = s + 0.45 + Math.random() * 0.5; }
     regalos = regalos.filter((g) => dibujarRegalo(g, S, s - g.t0, dpr));
-    trineos = trineos.filter((tr) => dibujarTrineo(tr, S, s - tr.t0, dpr));
   }
   paneles = paneles.filter((p) => dibujarPanel(p, S, s - p.t0, dpr));
   marcas = marcas.filter((m) => dibujarMarca(m, S, s - m.t0, dpr));
+  if (trineos.length) trineos = trineos.filter((tr) => dibujarTrineo(tr, S, s - tr.t0, dpr)); // el trineo va por encima de los paneles
   // destellos de absorción en el borde del núcleo
   flashes = flashes.filter((f) => {
     f.a -= dt * (f.grande ? 1.8 : 2.5);
