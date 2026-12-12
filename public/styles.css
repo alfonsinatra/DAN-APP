@@ -405,3 +405,8 @@ body.perfil-oficina #btnAverias, body.perfil-oficina #btnConduccion { display: n
 .mas-fila label { display: flex; align-items: center; gap: 8px; flex: 1; }
 .mas-fila .ico { font-size: 20px; }
 .mas-fila > span { display: flex; gap: 4px; }
+.plantilla { display: grid; gap: 8px; }
+.plant-card { padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(120,180,255,.22); background: rgba(10,25,45,.55); }
+.plant-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.plant-h span { font-size: 13px; opacity: .85; text-align: right; }
+.plant-c, .plant-acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

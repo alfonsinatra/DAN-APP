@@ -1348,16 +1348,35 @@ const SECCIONES_PORTAL = [
   { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => false, abrir: () => abrirRRHH("pendientes") },
   { id: "cae", ico: "📁", tit: "Plataformas documentales", txt: "Dokify, Nalanda, CTAIMA… documentos, caducidades y qué está subido en cada una", ver: () => false, abrir: () => abrirCAE() },
   { id: "legal", ico: "⚖️", tit: "Consultas legales RR. HH.", txt: "Convenio, Estatuto, permisos, vestimenta… con la norma y su enlace oficial", ver: () => false, abrir: () => abrirLegal() },
-  { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => false, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
+  { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => fichRol.oficina, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
 ];
 let portalAvisos = {};
 function abrirPortal() {
   ["fichajePanel", "rrhhPanel", "legalPanel", "caePanel"].forEach((id) => $(id).classList.add("hidden"));
   $("portalPanel").classList.remove("hidden");
   $("portalBody").innerHTML = `<div class="portal-hola">Hola, ${escF(store.name)}.</div><div class="portal-grid">${SECCIONES_PORTAL.filter((s) => s.ver()).map((s) => `<button class="portal-tile" data-s="${s.id}"><span class="portal-ico">${s.ico}</span><b>${escF(s.tit)}</b><span>${escF(s.txt)}</span>${portalAvisos[s.id] ? `<i class="badge">${escF(portalAvisos[s.id])}</i>` : ""}</button>`).join("")}</div>`;
+  if (fichRol.oficina) { $("portalBody").insertAdjacentHTML("beforeend", `<h4>👥 Plantilla</h4><div id="plantilla" class="plantilla">Cargando…</div>`); pintarPlantilla(); }
   $("portalBody").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { $("portalPanel").classList.add("hidden"); desdePortal = true; SECCIONES_PORTAL.find((s) => s.id === b.dataset.s).abrir(); actualizarVolver(); }));
 }
-$("btnPortal").onclick = abrirPortal;
+$("btnPortal").onclick = () => { desdePortal = false; abrirPortal(); };
+// Portal de Sandra: todos los empleados de un vistazo (fichaje de hoy, vacaciones que le quedan, documentos para plataformas)
+async function pintarPlantilla() {
+  const [hoy, eq, cae] = await Promise.all([api("/api/fichaje/hoy", {}).catch(() => null), api("/api/rrhh/equipo", { mes: mesActual() }).catch(() => null), api("/api/cae/datos", {}).catch(() => null)]);
+  const nombres = [...new Set([...(hoy?.filas || []).map((f) => f.user), ...(eq?.saldos || []).map((x) => x.user)])];
+  const el = $("plantilla"); if (!el) return;
+  el.innerHTML = nombres.map((n) => {
+    const f = hoy?.filas.find((x) => x.user === n), v = eq?.saldos.find((x) => x.user === n), m = cae?.maestros.find((x) => x.ambito === "trabajador" && x.titular === n);
+    const rojos = m ? m.docs.filter((d) => d.requerido && d.sem.color === "rojo").length : 0, amar = m ? m.docs.filter((d) => d.requerido && d.sem.color === "amarillo").length : 0;
+    const estado = !f ? "No ficha" : f.ausencia ? "🏖️ " + f.ausencia : f.entrada ? (f.salida ? `⏹️ Salió ${f.salida}` : `🟢 Trabajando desde ${f.entrada}`) : (hoy.sin_entrada.includes(n) ? "⚠️ Sin fichar" : "—");
+    return `<div class="plant-card"><div class="plant-h"><b>${escF(n)}</b><span>${escF(estado)}</span></div>
+      <div class="plant-c">${v ? `<span class="fich-chip">🏖️ ${escF(String(v.disponibles))} días libres${v.pendientes ? ` · ${escF(String(v.pendientes))} pendientes` : ""}</span>` : ""}${m ? `<span class="fich-chip">📁 ${rojos ? `🔴 ${rojos} ` : ""}${amar ? `🟡 ${amar}` : ""}${!rojos && !amar ? "🟢 en regla" : ""}</span>` : ""}</div>
+      <div class="plant-acc">${f ? `<button class="btn fich-mini" data-pf="${escF(n)}">⏱️ Fichajes</button>` : ""}<button class="btn fich-mini" data-pv="1">🏖️ Vacaciones</button>${m ? `<button class="btn fich-mini" data-pd="${escF(n)}">📁 Documentos</button>` : ""}</div></div>`;
+  }).join("") || `<div class="stat-line">No hay empleados.</div>`;
+  const ir = (fn) => () => { $("portalPanel").classList.add("hidden"); desdePortal = true; fn(); actualizarVolver(); };
+  el.querySelectorAll("[data-pf]").forEach((b) => (b.onclick = ir(() => { fichVista = "mes"; fichDetalle = b.dataset.pf; abrirFichajes(); })));
+  el.querySelectorAll("[data-pv]").forEach((b) => (b.onclick = ir(() => abrirRRHH("equipo"))));
+  el.querySelectorAll("[data-pd]").forEach((b) => (b.onclick = ir(() => { caeAbierto = b.dataset.pd; abrirCAE("docs"); })));
+}
 $("portalClose").onclick = () => $("portalPanel").classList.add("hidden");
 document.querySelectorAll(".portal-volver").forEach((b) => (b.onclick = () => { if (fichRol.dueno || !desdePortal) b.closest(".stats-panel").classList.add("hidden"); else abrirPortal(); }));
 function pintarBadgePortal() {
@@ -1746,13 +1765,13 @@ const ACCESOS = [
   { id: "legal", ico: "⚖️", txt: "Legal RR. HH.", ver: () => fichRol.oficina, run: () => abrirLegal() },
   { id: "fichar", ico: "🕗", txt: "Fichar", ver: () => fichRol.ficha, run: () => abrirFichajes({ mio: true }) },
   { id: "vacaciones", ico: "🏖️", txt: "Mis vacaciones", ver: () => !fichRol.dueno, run: () => abrirRRHH("mio") },
-  { id: "portal", ico: "👤", txt: "Mi portal", ver: () => !fichRol.dueno, run: () => abrirPortal() },
+  { id: "portal", ico: "👤", get txt() { return fichRol.oficina ? "Portal empleado" : "Mi portal"; }, ver: () => !fichRol.dueno, run: () => abrirPortal() },
   { id: "conduccion", ico: "🚐", txt: "Conducción", ver: () => true, run: () => $("btnConduccion").click() },
 ];
 // Perfil: oficina pura (Sandra) = gestiona RR. HH. y no es técnico ni la dirección
 const perfilOficina = () => fichRol.oficina && !perfilRol.admin && !fichRol.ficha;
 function barraDefecto() {
-  if (perfilOficina()) return ["talk", "write", "rrhh", "fichequipo", "cae", "legal"];
+  if (perfilOficina()) return ["talk", "write", "rrhh", "portal", "cae", "legal"];
   return ["talk", "photo", "write", "parte"];
 }
 const accesosDisponibles = () => ACCESOS.filter((a) => a.ver());
