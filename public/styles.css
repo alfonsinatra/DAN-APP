@@ -362,3 +362,29 @@ label.rr-adj input[type=file][data-adj] { display: none; }
 .legal-fuentes { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 8px; }
 .legal-item .legal-seguir { margin: 0 12px 10px; }
 #legalNueva .legal-item { border-color: var(--orange); box-shadow: 0 0 12px rgba(255, 154, 60, .25); }
+
+/* 📁 Plataformas documentales (CAE) */
+.cae-sem .stat-n { font-size: 1.3rem; }
+.cae-item { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 9px 10px; margin: 6px 0; border-radius: 12px; border: 1px solid rgba(120,180,255,.18); border-left: 4px solid #3c4; background: rgba(10,25,45,.55); }
+.cae-item.cae-amarillo { border-left-color: #f5b301; }
+.cae-item.cae-rojo { border-left-color: #ff4d4d; }
+.cae-item.cae-gris { border-left-color: #667; opacity: .8; }
+.cae-item .small { opacity: .8; font-size: .85rem; }
+.cae-acc { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.cae-plats { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: .85rem; }
+.cae-item select { max-width: 130px; }
+.cae-pinfo { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.cae-form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 14px; }
+.cae-form label { display: flex; gap: 8px; align-items: center; }
+.cae-chks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.cae-chk { font-size: .88rem; display: inline-flex !important; gap: 4px !important; }
+.cae-puede { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cae-puede #caePRes { grid-column: 1 / -1; }
+.cae-ok { color: #6f6; font-weight: 600; }
+.cae-no { color: #ff8a8a; }
+.cae-no ul { margin: 6px 0 0 18px; color: inherit; }
+.cae-item select, .cae-puede select, .cae-puede input, .cae-form input:not([type=checkbox]) { background: rgba(8,20,38,.9); color: inherit; border: 1px solid rgba(120,180,255,.3); border-radius: 10px; padding: 8px 10px; font: inherit; min-width: 0; width: 100%; box-sizing: border-box; }
+.cae-item select { width: auto; font-size: .85rem; padding: 6px 8px; }
+.cae-form label { justify-content: flex-start; text-align: left; }
+.cae-form label input[type=date] { flex: 1; }
+.cae-puede > * { min-width: 0; }

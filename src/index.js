@@ -24,6 +24,7 @@ import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, u
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
+import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
 import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
@@ -51,8 +52,10 @@ export default {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
       ctx.waitUntil(novedadesSemanales(env).catch((e) => console.error("Novedades laborales", e?.message)));
+      ctx.waitUntil(resumenCAE(env).catch((e) => console.error("Resumen CAE", e?.message)));
     } else {
       ctx.waitUntil(avisoReclamar(env).catch((e) => console.error("Reclamar", e?.message)));
+      ctx.waitUntil(avisosCaducidad(env).catch((e) => console.error("Caducidades CAE", e?.message)));
     }
   },
   async fetch(request, env, ctx) {
@@ -105,7 +108,7 @@ export default {
         const [ag, recordatorios, avisos] = await Promise.all([agendaHoy(env, user), recordatoriosHoy(env, user).catch(() => []), admin ? avisosAdmin(env).catch(() => []) : []]);
         if (admin) avisos.push(...(await avisosCorreo(env, user).catch(() => [])));
         if (esEquipoCarolina(env, user)) avisos.push(...(await avisosLeads(env).catch(() => [])));
-        if (gestionaFichajes(env, user)) avisos.push(...(await avisosFichaje(env).catch(() => [])), ...(await avisosRRHH(env).catch(() => [])));
+        if (gestionaFichajes(env, user)) avisos.push(...(await avisosFichaje(env).catch(() => [])), ...(await avisosRRHH(env).catch(() => [])), ...(await avisosCAE(env).catch(() => [])));
         return json({ ...ag, recordatorios, avisos });
       }
       if (url.pathname === "/api/averias") {
@@ -179,6 +182,29 @@ export default {
         if (url.pathname === "/api/fichaje/corregir") return res(await corregirFichaje(env, user, b));
         if (url.pathname === "/api/fichaje/ausencia") return res(await ausenciaFichaje(env, user, b));
         if (url.pathname === "/api/fichaje/enviar-informe") return json(await informeMensual(env, { mes: /^\d{4}-\d{2}$/.test(b.mes || "") ? b.mes : undefined, forzar: true }));
+        return json({ error: "Ruta no encontrada" }, 404);
+      }
+      // 📁 Plataformas documentales (CAE) — Sandra y dirección
+      if (url.pathname.startsWith("/api/cae/")) {
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        if (!gestionaFichajes(env, user)) return json({ error: "Solo para Sandra y la dirección" }, 403);
+        if (url.pathname === "/api/cae/archivo") {
+          const f = await archivoCAE(env, user, url.searchParams.get("id"));
+          if (!f) return json({ error: "No encontrado" }, 404);
+          return new Response(Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)), { headers: { "Content-Type": f.mime, "Content-Disposition": `inline; filename="${encodeURIComponent(f.nombre)}"`, "Cache-Control": "no-store" } });
+        }
+        const b = await request.json().catch(() => ({}));
+        const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+        if (url.pathname === "/api/cae/datos") return json(await datosCAE(env));
+        if (url.pathname === "/api/cae/doc") return res(await guardarDocCAE(env, user, b));
+        if (url.pathname === "/api/cae/doc-borrar") return res(await borrarDocCAE(env, user, b));
+        if (url.pathname === "/api/cae/leer") return res(await leerDocCAE(env, user, b));
+        if (url.pathname === "/api/cae/plataforma") return res(await guardarPlataforma(env, user, b));
+        if (url.pathname === "/api/cae/plataforma-borrar") return res(await borrarPlataforma(env, user, b));
+        if (url.pathname === "/api/cae/estado") return res(await estadoCAE(env, user, b));
+        if (url.pathname === "/api/cae/ajustes") return res(await ajustesCAE(env, user, b));
+        if (url.pathname === "/api/cae/puede") return res(await puedeEntrarCAE(env, b));
+        if (url.pathname === "/api/cae/resumen") { await resumenCAE(env); return json({ ok: true }); }
         return json({ error: "Ruta no encontrada" }, 404);
       }
       // ⚖️ Consultas legales de RR. HH. (Sandra y dirección)
@@ -394,6 +420,7 @@ async function chat(request, env, user, ctx) {
         TOOL_MANUAL,
         ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
         ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
+        ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
         ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
@@ -457,6 +484,11 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_CAE.name) {
+        const out = await caeTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name === TOOL_RRHH.name) {

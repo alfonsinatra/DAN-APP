@@ -98,6 +98,7 @@
     <button data-a="agenda">📅 <span>Agenda de todos hoy</span></button>
     <button data-a="rrhh">🗂️ <span>RR. HH.: vacaciones y permisos del equipo</span></button>
     <button data-a="fichajes">📋 <span>Fichajes del equipo</span></button>
+    <button data-a="cae">📁 <span>Plataformas documentales (CAE)</span></button>
     <button data-a="legal">⚖️ <span>Consultas legales de RR. HH.</span></button>
     <button data-a="horas">⏱️ <span>Horas por técnico (mes)</span></button>
     <button data-a="averias">🔧 <span>Averías del mes (resueltas, anuladas…)</span></button>
@@ -135,6 +136,16 @@
       <button id="portalClose" class="icon-btn" aria-label="Cerrar">✕</button>
     </div>
     <div id="portalBody" class="stats-body"></div>
+  </section>
+  <section id="caePanel" class="stats-panel hidden" aria-label="Plataformas documentales">
+    <div class="stats-head">
+      <button class="btn fich-mini portal-volver">← Portal</button>
+      <b>📁 Plataformas documentales</b>
+      <button id="caeClose" class="icon-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="caeTabs" class="fich-tabs"></div>
+    <div id="caeMsg" class="stats-msg"></div>
+    <div id="caeBody" class="stats-body"></div>
   </section>
   <section id="legalPanel" class="stats-panel hidden" aria-label="Consultas legales">
     <div class="stats-head">

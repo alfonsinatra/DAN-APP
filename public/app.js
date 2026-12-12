@@ -592,6 +592,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   if (a === "stats") return abrirStats();
   if (a === "rrhh") return abrirRRHH("pendientes");
   if (a === "legal") return abrirLegal();
+  if (a === "cae") return abrirCAE("resumen");
   if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
   if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
   if (a === "correo" || a === "correo_conectar") {
@@ -1342,12 +1343,13 @@ const SECCIONES_PORTAL = [
   { id: "fichajes", ico: "⏱️", tit: "Mis fichajes", txt: "Fichar, ver mis horas y mi registro mensual (PDF)", ver: () => fichRol.ficha, abrir: () => abrirFichajes({ mio: true }) },
   { id: "vacaciones", ico: "🏖️", tit: "Vacaciones y permisos", txt: "Mis días, pedir vacaciones u horas, enviar justificantes y bajas", ver: () => true, abrir: () => abrirRRHH("mio") },
   { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => fichRol.oficina, abrir: () => abrirRRHH("pendientes") },
+  { id: "cae", ico: "📁", tit: "Plataformas documentales", txt: "Dokify, Nalanda, CTAIMA… documentos, caducidades y qué está subido en cada una", ver: () => fichRol.oficina, abrir: () => abrirCAE() },
   { id: "legal", ico: "⚖️", tit: "Consultas legales RR. HH.", txt: "Convenio, Estatuto, permisos, vestimenta… con la norma y su enlace oficial", ver: () => fichRol.oficina, abrir: () => abrirLegal() },
   { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => fichRol.oficina, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
 ];
 let portalAvisos = {};
 function abrirPortal() {
-  ["fichajePanel", "rrhhPanel", "legalPanel"].forEach((id) => $(id).classList.add("hidden"));
+  ["fichajePanel", "rrhhPanel", "legalPanel", "caePanel"].forEach((id) => $(id).classList.add("hidden"));
   $("portalPanel").classList.remove("hidden");
   $("portalBody").innerHTML = `<div class="portal-hola">Hola, ${escF(store.name)}.</div><div class="portal-grid">${SECCIONES_PORTAL.filter((s) => s.ver()).map((s) => `<button class="portal-tile" data-s="${s.id}"><span class="portal-ico">${s.ico}</span><b>${escF(s.tit)}</b><span>${escF(s.txt)}</span>${portalAvisos[s.id] ? `<i class="badge">${escF(portalAvisos[s.id])}</i>` : ""}</button>`).join("")}</div>`;
   $("portalBody").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { $("portalPanel").classList.add("hidden"); SECCIONES_PORTAL.find((s) => s.id === b.dataset.s).abrir(); }));
@@ -1512,6 +1514,7 @@ function filaTipo(t) {
 async function refrescarPortal() {
   try {
     if (fichRol.oficina) portalAvisos.rrhh = (await api("/api/rrhh/pendientes", {})).length;
+    if (fichRol.oficina) portalAvisos.cae = (await api("/api/cae/datos", {})).atencion.filter((a) => a.color === "rojo").length;
     if (fichRol.ficha) { const d = await api("/api/fichaje/mio", {}); portalAvisos.fichajes = d.hoy && !d.hoy.ausencia && !d.hoy.entrada && new Date().getDay() % 6 ? "!" : 0; }
   } catch {}
   pintarBadgePortal();
@@ -1578,9 +1581,151 @@ async function preguntarLegal() {
   setMode("idle");
 }
 
+// ---------------- 📁 Plataformas documentales (CAE) ----------------
+// DAN no entra en las plataformas: guarda los documentos maestros con su caducidad y lleva el control de qué está subido en cada una.
+let caeVista = "resumen", caeDatos = null, caeAbierto = null;
+const CAE_COL = { verde: "🟢", amarillo: "🟡", rojo: "🔴", gris: "⚪" };
+const CAE_EST = { subido: "Subido", pendiente: "Pendiente", rechazado: "Rechazado", no_aplica: "No aplica" };
+function abrirCAE(vista) {
+  ["portalPanel"].forEach((id) => $(id).classList.add("hidden"));
+  if (vista) caeVista = vista;
+  $("caePanel").classList.remove("hidden"); $("caeMsg").textContent = "";
+  pintarTabsCAE(); cargarCAE();
+}
+$("caeClose").onclick = () => $("caePanel").classList.add("hidden");
+function pintarTabsCAE() {
+  $("caeTabs").innerHTML = [["resumen", "Resumen"], ["docs", "Documentos"], ["plat", "Plataformas"]].map(([k, t]) => `<button class="btn stats-tab ${k === caeVista ? "active" : ""}" data-k="${k}">${t}</button>`).join("");
+  $("caeTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { caeVista = b.dataset.k; caeAbierto = null; pintarTabsCAE(); cargarCAE(); }));
+}
+async function cargarCAE(mantener) {
+  if (!mantener) $("caeBody").innerHTML = "Cargando…";
+  try {
+    caeDatos = await api("/api/cae/datos", {});
+    portalAvisos.cae = caeDatos.atencion.filter((a) => a.color === "rojo").length; pintarBadgePortal();
+    ({ resumen: pintarResumenCAE, docs: pintarDocsCAE, plat: pintarPlatCAE })[caeVista]();
+  } catch (e) { $("caeBody").innerHTML = `<div class="stat-line">⚠️ ${escF(e.message)}</div>`; }
+}
+const caeLinks = (pl) => pl.map((p) => p.url ? `<a class="fich-chip" href="${escF(p.url)}" target="_blank" rel="noopener">↗ ${escF(p.nombre)}</a>` : `<span class="fich-chip">${escF(p.nombre)}</span>`).join("");
+function pintarResumenCAE() {
+  const d = caeDatos, s = d.semaforo;
+  $("caeBody").innerHTML = `<div class="rr-saldos cae-sem"><div class="stat"><div class="stat-n">🟢 ${s.verde}</div><div class="stat-t">en regla</div></div><div class="stat"><div class="stat-n">🟡 ${s.amarillo}</div><div class="stat-t">caducan en 30 días</div></div><div class="stat"><div class="stat-n">🔴 ${s.rojo}</div><div class="stat-t">faltan o caducados</div></div></div>
+    <h4>¿Puede entrar?</h4>
+    <div class="fich-form cae-puede"><select id="caePPer">${d.trabajadores.map((w) => `<option>${escF(w)}</option>`).join("")}</select>
+      <select id="caePPla">${d.plataformas.map((p) => `<option value="${escF(p.id)}">${escF(p.nombre)}${p.clientes ? ` (${escF(p.clientes.slice(0, 40))})` : ""}</option>`).join("")}</select>
+      <input type="date" id="caePFec" value="${escF(d.hoy)}"><button class="btn primary" id="caePBtn">Comprobar</button><div id="caePRes"></div></div>
+    <h4>Requiere atención (${d.atencion.length})</h4>
+    ${d.atencion.slice(0, 60).map((a) => `<div class="cae-item cae-${a.color}"><div><b>${CAE_COL[a.color]} ${escF(a.nombre)}</b> · ${escF(a.titular)}<br><span class="small">${escF(a.txt)}</span></div>
+      <div class="cae-acc"><button class="btn fich-mini cae-subir" data-amb="${escF(a.ambito)}" data-tit="${escF(a.titular)}" data-tipo="${escF(a.tipo)}">⬆️ Subir</button></div>
+      ${a.plataformas?.length ? `<div class="cae-plats">${a.color === "rojo" && /Rechaz/.test(a.txt) ? "" : "Lo piden: "}${caeLinks(a.plataformas)}</div>` : ""}</div>`).join("") || `<div class="stat-line">✅ Todo en regla.</div>`}
+    <div class="fich-nota">DAN no entra en las plataformas: aquí tienes los documentos y el control de qué está subido en cada una. Avisa a Sandra 30 y 7 días antes de cada caducidad y cada lunes le manda el resumen por correo.</div>`;
+  $("caePBtn").onclick = async () => {
+    try { const r = await api("/api/cae/puede", { persona: $("caePPer").value, plataforma: $("caePPla").value, fecha: $("caePFec").value });
+      $("caePRes").innerHTML = r.puede ? `<div class="cae-ok">✅ ${escF(r.persona)} puede entrar en ${escF(r.plataforma)} el ${escF(r.fecha)}.</div>` : `<div class="cae-no">⛔ ${escF(r.persona)} NO tiene todo en regla en ${escF(r.plataforma)} el ${escF(r.fecha)}:<ul>${r.faltan.map((f) => `<li>${escF(f)}</li>`).join("")}</ul></div>`;
+    } catch (e) { $("caePRes").textContent = "⚠️ " + e.message; }
+  };
+  enlazarSubirCAE();
+}
+function pintarDocsCAE() {
+  const d = caeDatos;
+  $("caeBody").innerHTML = d.maestros.map((m) => {
+    const rojos = m.docs.filter((x) => x.requerido && x.sem.color === "rojo").length, amar = m.docs.filter((x) => x.requerido && x.sem.color === "amarillo").length;
+    return `<details class="legal-item cae-tit" ${caeAbierto === m.titular ? "open" : ""} data-tit="${escF(m.titular)}"><summary><b>${m.ambito === "empresa" ? "🏢" : "👷"} ${escF(m.titular)}</b><span>${rojos ? `🔴 ${rojos} ` : ""}${amar ? `🟡 ${amar}` : ""}${!rojos && !amar ? "🟢" : ""}</span></summary>
+      ${m.docs.map((x) => `<div class="cae-item cae-${x.requerido ? x.sem.color : "gris"}"><div><b>${x.requerido ? CAE_COL[x.sem.color] : "⚪"} ${escF(x.nombre)}</b><br><span class="small">${escF(x.doc ? x.sem.txt : x.requerido ? "Falta" : "No lo pide ninguna plataforma")}${x.doc?.nota ? " · " + escF(x.doc.nota) : ""}</span>${x.plataformas.length ? `<br><span class="small">Lo piden: ${escF(x.plataformas.join(", "))}</span>` : ""}</div>
+        <div class="cae-acc">${x.doc?.archivo ? `<button class="btn fich-mini cae-ver" data-id="${escF(x.doc.id)}">📎 Ver</button>` : ""}<button class="btn fich-mini cae-subir" data-amb="${escF(m.ambito)}" data-tit="${escF(m.titular)}" data-tipo="${escF(x.tipo)}">${x.doc ? "🔄 Renovar" : "⬆️ Subir"}</button></div></div>`).join("")}
+    </details>`;
+  }).join("") + `<div class="av-acc"><button class="btn" id="caeTipoNuevo">＋ Tipo de documento</button><button class="btn" id="caeTrab">👷 Trabajadores</button></div>`;
+  $("caeBody").querySelectorAll("details.cae-tit").forEach((el) => el.addEventListener("toggle", () => { if (el.open) caeAbierto = el.dataset.tit; }));
+  $("caeBody").querySelectorAll(".cae-ver").forEach((b) => (b.onclick = async () => {
+    try { const r = await fetch(`/api/cae/archivo?id=${encodeURIComponent(b.dataset.id)}`, { headers: { Authorization: "Bearer " + store.token } }); if (!r.ok) throw new Error("No encontrado"); window.open(URL.createObjectURL(await r.blob()), "_blank"); }
+    catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; }
+  }));
+  $("caeTipoNuevo").onclick = async () => {
+    const n = prompt("Nombre del nuevo tipo de documento (p. ej. «Curso de trabajos en altura»):"); if (!n) return;
+    const emp = confirm("¿Es un documento de la EMPRESA? (Aceptar = empresa, Cancelar = de cada trabajador)");
+    const meses = prompt("Si no trae fecha de caducidad, ¿cuántos meses vale? (déjalo vacío si no caduca)", "");
+    try { await api("/api/cae/ajustes", { tipo_nuevo: n, ambito: emp ? "empresa" : "trabajador", meses }); cargarCAE(true); } catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; }
+  };
+  $("caeTrab").onclick = async () => {
+    const v = prompt("Trabajadores que van a clientes con plataforma (separados por comas):", d.trabajadores.join(", ")); if (!v) return;
+    try { await api("/api/cae/ajustes", { trabajadores: v.split(",") }); cargarCAE(true); } catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; }
+  };
+  enlazarSubirCAE();
+}
+function enlazarSubirCAE() { $("caeBody").querySelectorAll(".cae-subir").forEach((b) => (b.onclick = () => formSubirCAE(b.dataset.amb, b.dataset.tit, b.dataset.tipo, b.closest(".cae-item")))); }
+function formSubirCAE(ambito, titular, tipo, donde) {
+  document.querySelectorAll(".cae-form").forEach((f) => f.remove());
+  const t = caeDatos.tipos[ambito].find((x) => x.id === tipo);
+  const f = document.createElement("div"); f.className = "fich-form cae-form";
+  f.innerHTML = `<b>${escF(t?.nombre || tipo)} · ${escF(titular)}</b>
+    <label class="btn">📷 Foto o PDF<input type="file" accept="image/*,application/pdf" id="caeFile" hidden></label><span id="caeFileTxt" class="small"></span>
+    <label>Fecha de emisión <input type="date" id="caeEmi"></label>
+    <label>Caduca <input type="date" id="caeCad"></label>
+    <input id="caeNota" placeholder="Nota (opcional)">
+    <div class="small">${t?.meses ? `Si no trae caducidad, se calcula a ${t.meses} meses de la emisión.` : "Deja «Caduca» vacío si no caduca."}</div>
+    <div class="av-acc"><button class="btn primary" id="caeGuardar">Guardar</button><button class="btn" id="caeCancel">Cancelar</button></div>`;
+  donde.after(f); f.scrollIntoView({ block: "nearest" });
+  let archivo = null;
+  f.querySelector("#caeCancel").onclick = () => f.remove();
+  f.querySelector("#caeFile").onchange = async (e) => {
+    try {
+      archivo = await leerArchivoRRHH(e.target.files[0]); $("caeFileTxt").textContent = "📎 " + archivo.nombre + " · leyendo la fecha…";
+      const r = await api("/api/cae/leer", { archivo, ambito });
+      if (r.emitido) $("caeEmi").value = r.emitido;
+      if (r.caduca) $("caeCad").value = r.caduca;
+      $("caeFileTxt").textContent = "📎 " + archivo.nombre + (r.caduca ? ` · caduca el ${r.caduca}${r.calculada ? " (calculado)" : ""}. Revísalo.` : " · no he visto fecha de caducidad; ponla tú si tiene.") + (r.tipo && r.tipo !== tipo ? " ⚠️ Parece otro tipo de documento." : "");
+    } catch (err) { $("caeFileTxt").textContent = archivo ? "📎 " + archivo.nombre + " · no he podido leer la fecha." : "⚠️ " + err.message; }
+  };
+  f.querySelector("#caeGuardar").onclick = async () => {
+    try {
+      const r = await api("/api/cae/doc", { ambito, titular, tipo, emitido: $("caeEmi").value || null, caduca: $("caeCad").value || null, nota: $("caeNota").value, archivo });
+      caeAbierto = titular; await cargarCAE(true);
+      $("caeMsg").innerHTML = `✅ Guardado (${escF(r.sem.txt)}).${r.resubir.length ? ` Súbelo ahora en: ${caeLinks(r.resubir)} y márcalo como subido en Plataformas.` : ""}`;
+    } catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; }
+  };
+}
+function pintarPlatCAE() {
+  const d = caeDatos;
+  $("caeBody").innerHTML = d.plataformas.map((p) => `<details class="legal-item" ${caeAbierto === p.id ? "open" : ""} data-id="${escF(p.id)}"><summary><b>${escF(p.nombre)}</b><span>${p.cuenta.rojo ? `🔴 ${p.cuenta.rojo} ` : ""}${p.cuenta.amarillo ? `🟡 ${p.cuenta.amarillo} ` : ""}🟢 ${p.cuenta.verde}</span></summary>
+      <div class="cae-pinfo">${p.url ? `<a class="btn primary fich-mini" href="${escF(p.url)}" target="_blank" rel="noopener">↗ Abrir ${escF(p.nombre)}</a>` : `<span class="small">Sin dirección web</span>`}
+        ${p.usuario ? `<span class="small">Usuario: <b>${escF(p.usuario)}</b></span>` : ""}${p.clientes ? `<span class="small">Clientes: ${escF(p.clientes)}</span>` : ""}
+        <button class="btn fich-mini cae-editp" data-id="${escF(p.id)}">✏️ Editar</button></div>
+      ${p.items.map((i) => `<div class="cae-item cae-${i.color}"><div><b>${CAE_COL[i.color] || "⚪"} ${escF(i.nombre)}</b> · ${escF(i.titular)}<br><span class="small">${escF(i.txt)}</span></div>
+        <select class="cae-est" data-p="${escF(p.id)}" data-amb="${escF(i.ambito)}" data-tit="${escF(i.titular)}" data-tipo="${escF(i.tipo)}">${d.estados.map((e) => `<option value="${e}" ${e === i.estado ? "selected" : ""}>${CAE_EST[e]}</option>`).join("")}${["falta", "caducado"].includes(i.estado) ? `<option selected disabled>${i.estado === "falta" ? "Falta doc." : "Caducado"}</option>` : ""}</select></div>`).join("")}
+    </details>`).join("") + `<button class="btn primary fich-grande" id="caeNuevaP">＋ AÑADIR PLATAFORMA</button><div class="fich-nota">No guardes contraseñas en DAN: solo el usuario de referencia.</div>`;
+  $("caeBody").querySelectorAll("details[data-id]").forEach((el) => el.addEventListener("toggle", () => { if (el.open) caeAbierto = el.dataset.id; }));
+  $("caeBody").querySelectorAll(".cae-est").forEach((s) => (s.onchange = async () => {
+    let nota = ""; if (s.value === "rechazado") nota = prompt("¿Por qué lo han rechazado? (opcional)") || "";
+    try { await api("/api/cae/estado", { plataforma: s.dataset.p, ambito: s.dataset.amb, titular: s.dataset.tit, tipo: s.dataset.tipo, estado: s.value, nota }); cargarCAE(true); } catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; }
+  }));
+  $("caeBody").querySelectorAll(".cae-editp").forEach((b) => (b.onclick = () => formPlatCAE(d.plataformas.find((p) => p.id === b.dataset.id), b.closest("details"))));
+  $("caeNuevaP").onclick = () => formPlatCAE(null, $("caeNuevaP"));
+}
+function formPlatCAE(p, donde) {
+  document.querySelectorAll(".cae-form").forEach((f) => f.remove());
+  const d = caeDatos; const pp = p || { nombre: "", url: "", usuario: "", clientes: "", empresas: ["DOTICS"], docs_empresa: [], docs_trabajador: [], trabajadores: null };
+  const chk = (name, vals, sel, lab = (v) => v) => vals.map((v) => `<label class="cae-chk"><input type="checkbox" name="${name}" value="${escF(v.id || v)}" ${sel.includes(v.id || v) ? "checked" : ""}> ${escF(v.nombre || lab(v))}</label>`).join("");
+  const f = document.createElement("div"); f.className = "fich-form cae-form";
+  f.innerHTML = `<b>${p ? "Editar " + escF(p.nombre) : "Nueva plataforma"}</b>
+    <input id="cpNom" placeholder="Nombre" value="${escF(pp.nombre)}"><input id="cpUrl" placeholder="Web de acceso" value="${escF(pp.url)}">
+    <input id="cpUsu" placeholder="Usuario de referencia (sin contraseña)" value="${escF(pp.usuario)}"><input id="cpCli" placeholder="Clientes que la usan (Obramat, Leroy Merlin…)" value="${escF(pp.clientes)}">
+    <div class="small">Empresas dadas de alta</div><div class="cae-chks">${chk("emp", d.empresas, pp.empresas || [])}</div>
+    <div class="small">Documentos de empresa que pide</div><div class="cae-chks">${chk("de", d.tipos.empresa, pp.docs_empresa || [])}</div>
+    <div class="small">Documentos de cada trabajador que pide</div><div class="cae-chks">${chk("dt", d.tipos.trabajador, pp.docs_trabajador || [])}</div>
+    <div class="small">Trabajadores dados de alta (ninguno marcado = todos)</div><div class="cae-chks">${chk("tr", d.trabajadores, pp.trabajadores || [])}</div>
+    <div class="av-acc"><button class="btn primary" id="cpG">Guardar</button>${p ? `<button class="btn" id="cpB">🗑️ Quitar</button>` : ""}<button class="btn" id="cpC">Cancelar</button></div>`;
+  donde.after(f); f.scrollIntoView({ block: "nearest" });
+  const sel = (n) => [...f.querySelectorAll(`input[name=${n}]:checked`)].map((i) => i.value);
+  f.querySelector("#cpC").onclick = () => f.remove();
+  f.querySelector("#cpG").onclick = async () => {
+    try { const r = await api("/api/cae/plataforma", { id: p?.id, nombre: $("cpNom").value, url: $("cpUrl").value, usuario: $("cpUsu").value, clientes: $("cpCli").value, empresas: sel("emp"), docs_empresa: sel("de"), docs_trabajador: sel("dt"), trabajadores: sel("tr") }); caeAbierto = r.id; cargarCAE(true); $("caeMsg").textContent = "✅ Plataforma guardada."; }
+    catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; }
+  };
+  if (p) f.querySelector("#cpB").onclick = async () => { if (!confirm(`¿Quitar ${p.nombre} de la lista?`)) return; try { await api("/api/cae/plataforma-borrar", { id: p.id }); cargarCAE(true); } catch (e) { $("caeMsg").textContent = "⚠️ " + e.message; } };
+}
+
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
-  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel", "caePanel"].map((id) => document.getElementById(id)).filter(Boolean);
   const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
   const obsP = new MutationObserver(mirar);
   paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));
@@ -2450,6 +2595,7 @@ async function start() {
     $("btnPortal").classList.toggle("hidden", fichRol.dueno);
     document.querySelectorAll(".portal-volver").forEach((b) => b.classList.toggle("hidden", fichRol.dueno));
     refrescarPortal();
+    if (new URLSearchParams(location.search).has("cae") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirCAE("resumen"); }
     if (new URLSearchParams(location.search).has("legal") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirLegal(); }
     const qr = new URLSearchParams(location.search).get("rrhh");
     if (qr) { window.history.replaceState(null, "", "/"); abrirRRHH(qr === "pendientes" && fichRol.oficina ? "pendientes" : "mio"); }
