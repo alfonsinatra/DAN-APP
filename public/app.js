@@ -591,6 +591,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
   if (a === "rrhh") return abrirRRHH("pendientes");
+  if (a === "legal") return abrirLegal();
   if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
   if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
   if (a === "correo" || a === "correo_conectar") {
@@ -1341,11 +1342,12 @@ const SECCIONES_PORTAL = [
   { id: "fichajes", ico: "⏱️", tit: "Mis fichajes", txt: "Fichar, ver mis horas y mi registro mensual (PDF)", ver: () => fichRol.ficha, abrir: () => abrirFichajes({ mio: true }) },
   { id: "vacaciones", ico: "🏖️", tit: "Vacaciones y permisos", txt: "Mis días, pedir vacaciones u horas, enviar justificantes y bajas", ver: () => true, abrir: () => abrirRRHH("mio") },
   { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => fichRol.oficina, abrir: () => abrirRRHH("pendientes") },
+  { id: "legal", ico: "⚖️", tit: "Consultas legales RR. HH.", txt: "Convenio, Estatuto, permisos, vestimenta… con la norma y su enlace oficial", ver: () => fichRol.oficina, abrir: () => abrirLegal() },
   { id: "fichajes_equipo", ico: "📋", tit: "Fichajes del equipo", txt: "Quién ha fichado hoy, horas del mes, PDF y firmas", ver: () => fichRol.oficina, abrir: () => { fichVista = "hoy"; abrirFichajes(); } },
 ];
 let portalAvisos = {};
 function abrirPortal() {
-  ["fichajePanel", "rrhhPanel"].forEach((id) => $(id).classList.add("hidden"));
+  ["fichajePanel", "rrhhPanel", "legalPanel"].forEach((id) => $(id).classList.add("hidden"));
   $("portalPanel").classList.remove("hidden");
   $("portalBody").innerHTML = `<div class="portal-hola">Hola, ${escF(store.name)}.</div><div class="portal-grid">${SECCIONES_PORTAL.filter((s) => s.ver()).map((s) => `<button class="portal-tile" data-s="${s.id}"><span class="portal-ico">${s.ico}</span><b>${escF(s.tit)}</b><span>${escF(s.txt)}</span>${portalAvisos[s.id] ? `<i class="badge">${escF(portalAvisos[s.id])}</i>` : ""}</button>`).join("")}</div>`;
   $("portalBody").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { $("portalPanel").classList.add("hidden"); SECCIONES_PORTAL.find((s) => s.id === b.dataset.s).abrir(); }));
@@ -1515,9 +1517,70 @@ async function refrescarPortal() {
   pintarBadgePortal();
 }
 
+// ---------------- ⚖️ Consultas legales de RR. HH. ----------------
+let legalSigue = null;
+const EJEMPLOS_LEGAL = ["¿Puedo exigir un uniforme o un código de vestimenta a los técnicos?", "¿Cuántos días de permiso hay por fallecimiento de un familiar?", "¿Se pueden fraccionar las vacaciones en más de dos periodos?", "¿Qué pasa si un trabajador no ficha?", "¿Puedo revisar el móvil de empresa de un trabajador?"];
+function abrirLegal() {
+  ["portalPanel"].forEach((id) => $(id).classList.add("hidden"));
+  $("legalPanel").classList.remove("hidden"); $("legalMsg").textContent = "";
+  cargarLegal();
+}
+$("legalClose").onclick = () => $("legalPanel").classList.add("hidden");
+function respuestaLegal(h, abierta) {
+  return `<details class="legal-item" ${abierta ? "open" : ""}><summary><b>${escF(h.pregunta.slice(0, 140))}</b><span>${escF(new Date(h.cuando).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }))}</span></summary>
+    <div class="legal-resp">${renderMarkdown(h.respuesta || "")}</div>
+    ${h.fuentes?.length ? `<div class="legal-fuentes">${h.fuentes.map((f) => `<a class="fich-chip" href="${escF(f.url)}" target="_blank" rel="noopener">🔗 ${escF(f.titulo.slice(0, 60))}</a>`).join("")}</div>` : ""}
+    <button class="btn fich-mini legal-seguir" data-id="${escF(h.id)}">↪ Repreguntar sobre esto</button></details>`;
+}
+async function cargarLegal() {
+  const body = $("legalBody");
+  body.innerHTML = "Cargando…";
+  try {
+    const d = await api("/api/legal/historial", {});
+    body.innerHTML = `<div class="legal-conv"><span>📘 Convenio: <b id="legalConvTxt">${escF(d.config.convenio)}</b></span> <button class="btn fich-mini" id="legalConvBtn">Cambiar</button></div>
+      <div class="legal-caja">
+        <div id="legalSigueTxt" class="fich-nota hidden"></div>
+        <textarea id="legalQ" rows="3" placeholder="Escribe tu consulta… por ejemplo: ¿puedo exigir que vengan con el polo de la empresa?"></textarea>
+        <div class="av-acc"><button class="btn primary" id="legalBtn">⚖️ Consultar</button><button class="btn" id="legalMic">🎙️ Dictar</button></div>
+        <div class="legal-ejemplos">${EJEMPLOS_LEGAL.map((e) => `<button class="fich-chip legal-ej">${escF(e)}</button>`).join("")}</div>
+        <div class="fich-nota">Busca siempre en fuentes oficiales (BOE, BOCM, Ministerio de Trabajo, Seguridad Social, tribunales) y cita la norma con su enlace. Es orientativo: en casos delicados, gestoría o abogado.</div>
+      </div>
+      <div id="legalNueva"></div>
+      ${d.novedades ? `<h4>Novedades de la semana</h4>${respuestaLegal({ id: "", pregunta: "⚖️ Revisión semanal de novedades laborales", cuando: d.novedades.cuando, respuesta: d.novedades.texto, fuentes: d.novedades.fuentes }, false)}` : ""}
+      <h4>Mis consultas</h4>${d.hist.map((h) => respuestaLegal(h, false)).join("") || `<div class="stat-line">Aún no has hecho ninguna consulta.</div>`}`;
+    body.querySelectorAll(".legal-ej").forEach((b) => (b.onclick = () => { $("legalQ").value = b.textContent; $("legalQ").focus(); }));
+    $("legalBtn").onclick = preguntarLegal;
+    $("legalMic").onclick = () => { $("legalPanel").classList.add("hidden"); addMessage("assistant", "🎙️ Dime tu consulta legal y te la contesto aquí. (Para guardarla en el historial, escríbela en ⚖️.)"); startListening(true); };
+    $("legalConvBtn").onclick = async () => {
+      const v = prompt("Convenio colectivo que aplica (nombre y, si lo sabes, código o BOCM):", d.config.convenio);
+      if (!v) return;
+      try { const c = await api("/api/legal/config", { convenio: v }); $("legalConvTxt").textContent = c.convenio; } catch (e) { $("legalMsg").textContent = "⚠️ " + e.message; }
+    };
+    body.querySelectorAll(".legal-seguir").forEach((b) => (b.onclick = () => {
+      if (!b.dataset.id) return;
+      legalSigue = b.dataset.id; $("legalSigueTxt").textContent = "↪ Repregunta sobre: " + b.closest("details").querySelector("summary b").textContent; $("legalSigueTxt").classList.remove("hidden");
+      $("legalQ").focus(); body.scrollTo?.(0, 0); $("legalPanel").scrollTo(0, 0);
+    }));
+  } catch (e) { body.innerHTML = `<div class="stat-line">⚠️ ${escF(e.message)}</div>`; }
+}
+async function preguntarLegal() {
+  const q = $("legalQ").value.trim();
+  if (q.length < 5) return;
+  const b = $("legalBtn"); b.disabled = true; b.textContent = "Buscando en el BOE y las fuentes oficiales…";
+  setMode("thinking");
+  try {
+    const r = await api("/api/legal/preguntar", { pregunta: q, seguir: legalSigue });
+    legalSigue = null; $("legalQ").value = "";
+    await cargarLegal();
+    $("legalNueva").innerHTML = respuestaLegal(r, true);
+    $("legalNueva").querySelector(".legal-seguir").onclick = () => { legalSigue = r.id; $("legalSigueTxt").textContent = "↪ Repregunta sobre: " + r.pregunta.slice(0, 140); $("legalSigueTxt").classList.remove("hidden"); $("legalQ").focus(); $("legalPanel").scrollTo(0, 0); };
+  } catch (e) { $("legalMsg").textContent = "⚠️ " + e.message; b.disabled = false; b.textContent = "⚖️ Consultar"; }
+  setMode("idle");
+}
+
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
-  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel"].map((id) => document.getElementById(id)).filter(Boolean);
   const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
   const obsP = new MutationObserver(mirar);
   paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));
@@ -1539,7 +1602,7 @@ function renderMarkdown(text) {
   let html = "", list = null;
   const close = () => { if (list) { html += `</${list}>`; list = null; } };
   for (const raw of lines) {
-    const line = raw.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#{1,6}\s*(.*)$/, "<b>$1</b>");
+    const line = raw.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<i>$2</i>").replace(/^#{1,6}\s*(.*)$/, "<b>$1</b>");
     let m;
     if ((m = line.match(/^\s*[-•*]\s+(.*)$/))) { if (list !== "ul") { close(); html += "<ul>"; list = "ul"; } html += `<li>${m[1]}</li>`; }
     else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== "ol") { close(); html += "<ol>"; list = "ol"; } html += `<li>${m[1]}</li>`; }
@@ -2387,6 +2450,7 @@ async function start() {
     $("btnPortal").classList.toggle("hidden", fichRol.dueno);
     document.querySelectorAll(".portal-volver").forEach((b) => b.classList.toggle("hidden", fichRol.dueno));
     refrescarPortal();
+    if (new URLSearchParams(location.search).has("legal") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirLegal(); }
     const qr = new URLSearchParams(location.search).get("rrhh");
     if (qr) { window.history.replaceState(null, "", "/"); abrirRRHH(qr === "pendientes" && fichRol.oficina ? "pendientes" : "mio"); }
     const qf = new URLSearchParams(location.search).get("fichar");

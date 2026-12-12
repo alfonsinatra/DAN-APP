@@ -24,6 +24,7 @@ import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, u
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
+import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -49,6 +50,7 @@ export default {
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
+      ctx.waitUntil(novedadesSemanales(env).catch((e) => console.error("Novedades laborales", e?.message)));
     } else {
       ctx.waitUntil(avisoReclamar(env).catch((e) => console.error("Reclamar", e?.message)));
     }
@@ -177,6 +179,18 @@ export default {
         if (url.pathname === "/api/fichaje/corregir") return res(await corregirFichaje(env, user, b));
         if (url.pathname === "/api/fichaje/ausencia") return res(await ausenciaFichaje(env, user, b));
         if (url.pathname === "/api/fichaje/enviar-informe") return json(await informeMensual(env, { mes: /^\d{4}-\d{2}$/.test(b.mes || "") ? b.mes : undefined, forzar: true }));
+        return json({ error: "Ruta no encontrada" }, 404);
+      }
+      // ⚖️ Consultas legales de RR. HH. (Sandra y dirección)
+      if (url.pathname.startsWith("/api/legal/")) {
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        if (!gestionaFichajes(env, user)) return json({ error: "Solo para Sandra (RR. HH.) y la dirección" }, 403);
+        const b = await request.json().catch(() => ({}));
+        const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+        if (url.pathname === "/api/legal/preguntar") return res(await consultaLegal(env, user, b));
+        if (url.pathname === "/api/legal/historial") return res(await historialLegal(env, user));
+        if (url.pathname === "/api/legal/config") return res(await guardarConfigLegal(env, user, b));
+        if (url.pathname === "/api/legal/novedades") { await novedadesSemanales(env); return res(await historialLegal(env, user)); }
         return json({ error: "Ruta no encontrada" }, 404);
       }
       // Vacaciones, permisos y ausencias

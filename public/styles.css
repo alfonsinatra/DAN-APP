@@ -349,3 +349,16 @@ label.rr-adj input[type=file][data-adj] { display: none; }
 .rr-solape { border-color: var(--orange); }
 .fich-tr.rr-tr > :last-child, .fich-tr.rr-tr3 > :last-child { grid-column: auto !important; }
 .rr-tipo { flex-wrap: nowrap; } .rr-tipo .rt-nom { min-width: 0; } .rr-tipo .rt-cupo { width: 70px; } .rr-tipo select { width: 72px; }
+/* Consultas legales */
+.legal-conv { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(12, 32, 58, .5); }
+.legal-caja { border: 1px solid rgba(92, 200, 255, .45); border-radius: 14px; padding: 10px; background: rgba(92, 200, 255, .06); }
+.legal-caja textarea { width: 100%; box-sizing: border-box; background: #071a30; color: #e8f6ff; border: 1px solid var(--line); border-radius: 10px; padding: 9px; font: inherit; font-size: 15px; resize: vertical; }
+.legal-ejemplos { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.legal-ejemplos .fich-chip { background: transparent; cursor: pointer; font-size: 12px; padding: 4px 9px; }
+.legal-item { border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; background: rgba(12, 32, 58, .5); }
+.legal-item summary { display: flex; justify-content: space-between; gap: 10px; padding: 10px; cursor: pointer; }
+.legal-item summary span { font-size: 12px; opacity: .6; white-space: nowrap; }
+.legal-resp { padding: 0 12px 6px; line-height: 1.45; }
+.legal-fuentes { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 8px; }
+.legal-item .legal-seguir { margin: 0 12px 10px; }
+#legalNueva .legal-item { border-color: var(--orange); box-shadow: 0 0 12px rgba(255, 154, 60, .25); }
