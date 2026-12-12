@@ -203,7 +203,7 @@ export async function datosEmpresa(env, input, user) {
   if (input?.accion === "encuestas") return { resultado: await resumenEncuestas(env, 6) };
   if (input?.accion === "averias") return { resultado: { ...(await resumenAverias(env, 1)), nota: "Mes en curso. Solo cuenta lo hecho desde DAN (crear, aceptar, resolver con parte, anular, devolver)." } };
   if (input?.accion === "reclamar") return reclamarUno(env, input.numero);
-  if (input?.accion === "leads") return { resultado: { ...(await statsCarolina(env, 3)), nota: "Estadísticas de Carolina (chatbot telefónico). Los avisos los gestionan Julián, Mireya y Cristina; el administrador solo ve las cifras." } };
+  if (input?.accion === "leads") return { resultado: { ...(await statsCarolina(env, input?.texto && /hoy|mes|m3|m6|anio/.test(input.texto) ? input.texto : "m3")), nota: "Estadísticas de Carolina (chatbot telefónico). Los avisos los gestionan Julián, Mireya y Cristina; el administrador solo ve las cifras." } };
   if (input?.accion === "margen_obras") {
     const r = await margenObras(env, desde, hasta, input?.texto);
     return { resultado: { ...r, obras: r.obras.map(({ venta_c, margen_c, ...o }) => o), nota: "Coste real = horas de los partes vinculados x coste por hora + material + subcontrata." } };

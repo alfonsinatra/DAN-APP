@@ -19,7 +19,7 @@ import { copiaSeguridad } from "./backup.js";
 import { anularAveria, resumenAverias } from "./trello.js";
 import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
-import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, esEquipoCarolina, avisosLeads, TOOL_CAROLINA, carolinaTool } from "./leads.js";
+import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, importarHistorico, esEquipoCarolina, avisosLeads, TOOL_CAROLINA, carolinaTool } from "./leads.js";
 import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo, enviarBorrador, descartarBorrador } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
@@ -130,7 +130,11 @@ export default {
       // Carolina: el equipo (Julián, Mireya, Cristina) gestiona los avisos; el administrador ve las estadísticas
       if (url.pathname === "/api/leads/stats") {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
-        return json(await statsCarolina(env, 3));
+        return json(await statsCarolina(env, (await request.json().catch(() => ({}))).periodo));
+      }
+      if (url.pathname === "/api/leads/importar" && request.method === "POST") {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        return json(await importarHistorico(env, 365).catch((e) => ({ ok: false, motivo: e.message })));
       }
       if (url.pathname === "/api/leads") {
         if (!esEquipoCarolina(env, user)) return json({ error: "Los avisos de Carolina los gestiona su equipo" }, 403);

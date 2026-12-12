@@ -176,33 +176,50 @@ export async function correoTool(env, input, user, ctx = {}) {
   return { error: "Acción no válida." };
 }
 
-// ---------- Para el chatbot (leads): correos de un remitente en los buzones conectados ----------
-export async function correosDe(env, remitente, horas = 48) {
+// ---------- Para Carolina (leads): correos de un remitente en los buzones conectados ----------
+// Lee los buzones conectados (y LEADS_BUZON si es un buzón aparte; adm@dotics.es es un alias de a.diaz, no hace falta).
+// Devuelve { mensajes, diagnostico: [{ buzon, encontrados, error }] } o null si no hay correo de Microsoft.
+export async function correosDe(env, remitente, { horas = 48, max = 50 } = {}) {
   if (!correoConfigurado(env)) return null;
   const lst = await env.DAN_KV.list({ prefix: "ms:cuentas:" });
   if (!lst.keys.length) return null;
   const desde = new Date(Date.now() - horas * 36e5).toISOString().replace(/\.\d+Z$/, "Z");
-  const out = []; const vistos = new Set();
+  const out = [], diag = []; const vistos = new Set();
+  const extra = String(env.LEADS_BUZON || "").toLowerCase(); // adm@ es alias de a.diaz: basta con /me
   for (const k of lst.keys) {
     const user = k.name.slice("ms:cuentas:".length);
-    for (const b of await buzones(env, user)) {
+    const bs = await buzones(env, user);
+    if (bs[0] && extra && !bs.some((b) => b.buzon === extra)) bs.push({ cuenta: bs[0].cuenta, buzon: extra, base: `/users/${encodeURIComponent(extra)}` });
+    for (const b of bs) {
+      let n = 0, error = "";
       try {
+        const sel = `&$top=${Math.min(100, max)}&$select=id,subject,receivedDateTime,body,internetMessageId`;
         const f = `receivedDateTime ge ${desde} and from/emailAddress/address eq '${remitente.replace(/'/g, "")}'`;
-        const sel = "&$top=25&$select=id,subject,receivedDateTime,body,internetMessageId";
-        // Si Microsoft no acepta el filtro, se busca por remitente y se filtra la fecha aquí
-        const j = await graph(env, user, b.cuenta, `${b.base}/messages?$filter=${encodeURIComponent(f)}${sel}`)
-          .catch(async () => { const r = await graph(env, user, b.cuenta, `${b.base}/messages?$search=${encodeURIComponent(`"from:${remitente}"`)}${sel}`); return { value: (r.value || []).filter((m) => m.receivedDateTime >= desde) }; });
-        for (const m of j.value || []) {
-          const clave = m.internetMessageId || m.id;
-          if (vistos.has(clave)) continue; // el mismo aviso puede llegar a varios buzones
-          vistos.add(clave);
-          const h = [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(clave)))].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 20);
-          out.push({ id: "ms" + h, asunto: m.subject || "", fecha: m.receivedDateTime, texto: String(m.body?.content || "").slice(0, 4000) });
+        let url = `${b.base}/messages?$filter=${encodeURIComponent(f)}${sel}`;
+        let j = await graph(env, user, b.cuenta, url).catch(async (e) => {
+          // Si Microsoft no acepta el filtro, se busca por remitente y se filtra la fecha aquí
+          url = `${b.base}/messages?$search=${encodeURIComponent(`"from:${remitente}"`)}${sel}`;
+          return graph(env, user, b.cuenta, url);
+        });
+        for (let pag = 0; j && pag < 10; pag++) {
+          for (const m of j.value || []) {
+            if (m.receivedDateTime < desde) continue;
+            n++;
+            const clave = m.internetMessageId || m.id;
+            if (vistos.has(clave)) continue; // el mismo aviso puede llegar a varios buzones
+            vistos.add(clave);
+            const h = [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(clave)))].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 20);
+            out.push({ id: "ms" + h, asunto: m.subject || "", fecha: m.receivedDateTime, texto: String(m.body?.content || "").slice(0, 4000) });
+          }
+          const next = j["@odata.nextLink"];
+          if (!next || out.length >= max) break;
+          j = await graph(env, user, b.cuenta, next.replace("https://graph.microsoft.com/v1.0", ""));
         }
-      } catch (e) { console.error("Correo leads", b.buzon, e.message); }
+      } catch (e) { error = e.message; }
+      diag.push({ buzon: b.buzon, encontrados: n, ...(error ? { error: error.slice(0, 160) } : {}) });
     }
   }
-  return out;
+  return { mensajes: out, diagnostico: diag };
 }
 
 // Aviso al abrir la app (solo el dueño del correo)
@@ -227,7 +244,8 @@ async function cuentaSistema(env) {
     const user = k.name.slice("ms:cuentas:".length);
     for (const c of (await env.DAN_KV.get(k.name, "json")) || []) {
       if (c.email === sis) return { user, cuenta: c, base: "/me" };
-      alguna = alguna || { user, cuenta: c, base: `/users/${encodeURIComponent(sis)}` };
+      // adm@dotics.es es un alias de la cuenta conectada: se envía desde /me poniendo el alias como remitente
+      alguna = alguna || { user, cuenta: c, base: "/me", alias: sis };
     }
   }
   return alguna;
@@ -248,13 +266,14 @@ export async function enviarEmail(env, m) {
     try {
       const s = await cuentaSistema(env);
       if (!s) throw new Error("no hay correo de Microsoft conectado");
-      await graphPost(env, s.user, s.cuenta, `${s.base}/sendMail`, {
-        message: {
+      const mensaje = {
           subject: m.subject, body: { contentType: "HTML", content: m.html || "" }, toRecipients: destinatarios(m.to),
           attachments: (m.attachments || []).map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.filename, contentType: /\.pdf$/i.test(a.filename) ? "application/pdf" : "application/octet-stream", contentBytes: a.content })),
-        },
-        saveToSentItems: true,
-      });
+      };
+      // Con alias: primero como el alias; si Exchange no lo permite, desde la cuenta principal
+      if (s.alias) await graphPost(env, s.user, s.cuenta, "/me/sendMail", { message: { ...mensaje, from: { emailAddress: { address: s.alias } } }, saveToSentItems: true })
+        .catch(() => graphPost(env, s.user, s.cuenta, "/me/sendMail", { message: mensaje, saveToSentItems: true }));
+      else await graphPost(env, s.user, s.cuenta, `${s.base}/sendMail`, { message: mensaje, saveToSentItems: true });
       return { ok: true, status: 202, via: "microsoft", text: async () => "" };
     } catch (e) {
       console.error("Envío por Microsoft", e.message);
@@ -273,12 +292,13 @@ export async function prepararBorrador(env, user, d) {
   if (!bs.length) return { error: "No hay ningún correo conectado." };
   const desde = String(d.desde || "").toLowerCase();
   const b = bs.find((x) => x.buzon === desde) || bs[0];
+  const alias = desde && !bs.some((x) => x.buzon === desde) && /@dotics\.es$/.test(desde) ? desde : "";
   const para = destinatarios(d.para).map((x) => x.emailAddress.address);
   if (!d.responder_a_id && !para.length) return { error: "Falta a quién va el correo (dirección de correo)." };
   if (para.some((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return { error: "Alguna dirección no es válida: " + para.join(", ") };
   if (!String(d.texto || "").trim()) return { error: "Falta el texto del correo." };
   const id = crypto.randomUUID().slice(0, 8);
-  const bor = { id, desde: b.buzon, para, cc: destinatarios(d.cc).map((x) => x.emailAddress.address), asunto: String(d.asunto || "").slice(0, 200), texto: String(d.texto).slice(0, 8000), responder_a_id: d.responder_a_id || "", creado: Date.now() };
+  const bor = { id, desde: alias || b.buzon, cuenta: b.buzon, para, cc: destinatarios(d.cc).map((x) => x.emailAddress.address), asunto: String(d.asunto || "").slice(0, 200), texto: String(d.texto).slice(0, 8000), responder_a_id: d.responder_a_id || "", creado: Date.now() };
   await env.DAN_KV.put(`ms:borrador:${norm(user)}:${id}`, JSON.stringify(bor), { expirationTtl: 86400 });
   return { resultado: { borrador: bor, nota: "BORRADOR, NO ENVIADO. Enséñaselo en pocas palabras (para, asunto, texto) y pregunta si lo envías. Solo se envía si él pulsa Enviar o te dice que lo envíes en su siguiente mensaje." } };
 }
@@ -287,13 +307,14 @@ export async function enviarBorrador(env, user, id) {
   const k = `ms:borrador:${norm(user)}:${String(id || "").replace(/[^\w-]/g, "")}`;
   const bor = await env.DAN_KV.get(k, "json");
   if (!bor) return { error: "Ese borrador ya no existe (caducan a las 24 h o ya se envió)." };
-  const b = (await buzones(env, user)).find((x) => x.buzon === bor.desde);
-  if (!b) return { error: "La cuenta " + bor.desde + " ya no está conectada." };
+  const b = (await buzones(env, user)).find((x) => x.buzon === (bor.cuenta || bor.desde));
+  if (!b) return { error: "La cuenta " + (bor.cuenta || bor.desde) + " ya no está conectada." };
+  const from = bor.desde !== b.buzon ? { from: { emailAddress: { address: bor.desde } } } : {};
   const html = String(bor.texto).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])).replace(/\n/g, "<br>");
   if (bor.responder_a_id) {
     await graphPost(env, user, b.cuenta, `${b.base}/messages/${encodeURIComponent(bor.responder_a_id)}/reply`, { message: { body: { contentType: "HTML", content: html }, ...(bor.cc.length ? { ccRecipients: destinatarios(bor.cc) } : {}) } });
   } else {
-    await graphPost(env, user, b.cuenta, `${b.base}/sendMail`, { message: { subject: bor.asunto, body: { contentType: "HTML", content: html }, toRecipients: destinatarios(bor.para), ccRecipients: destinatarios(bor.cc) }, saveToSentItems: true });
+    await graphPost(env, user, b.cuenta, `${b.base}/sendMail`, { message: { subject: bor.asunto, body: { contentType: "HTML", content: html }, toRecipients: destinatarios(bor.para), ccRecipients: destinatarios(bor.cc), ...from }, saveToSentItems: true });
   }
   await env.DAN_KV.delete(k);
   return { resultado: { enviado: true, desde: bor.desde, para: bor.para, asunto: bor.asunto, respuesta: !!bor.responder_a_id } };

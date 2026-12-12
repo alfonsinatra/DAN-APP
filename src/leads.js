@@ -14,7 +14,7 @@ import { correosDe } from "./correo.js";
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
 const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-export const ESTADOS_LEAD = ["nuevo", "contactado", "visita", "presupuestado", "ganado", "perdido", "en_trello"];
+export const ESTADOS_LEAD = ["nuevo", "contactado", "visita", "presupuestado", "ganado", "perdido", "en_trello", "anterior"];
 
 // ---------- Lectura del correo ----------
 export function parsearCorreo(asunto, texto) {
@@ -99,7 +99,7 @@ const avisarA = equipoCarolina;
 export async function procesarCorreo(env, m, { avisar = true } = {}) {
   const p = parsearCorreo(m.asunto, m.texto);
   const c = await clasificar(env, p);
-  const l = { id: String(m.id).replace(/[^\w-]/g, "").slice(-24) || crypto.randomUUID().slice(0, 12), creado: new Date(m.fecha || Date.now()).toISOString(), ...p, ...c, estado: "nuevo", historial: [] };
+  const l = { id: idLead(m) || crypto.randomUUID().slice(0, 12), creado: new Date(m.fecha || Date.now()).toISOString(), ...p, ...c, estado: "nuevo", historial: [] };
   if (l.tipo === "averia" && avisar && trelloConfigurado(env)) {
     const r = await crearAveria(env, {
       cliente: l.nombre, telefono: l.telefono, direccion: l.direccion || "SIN DIRECCIÓN (llamar al cliente)",
@@ -130,26 +130,79 @@ export async function leadsNuevos(env) {
   const remitente = env.LEADS_REMITENTE || "uaeup2019@gmail.com";
   // 1.º el correo de Microsoft conectado por el administrador (sin reenvíos); si no, el script de Google
   let d = null, viaMs = false;
-  const ms = await correosDe(env, remitente).catch(() => null);
-  if (ms) { d = { ok: true, mensajes: ms }; viaMs = true; }
-  else if (env.DRIVE_WEBHOOK_URL && env.DRIVE_TOKEN) d = await script(env, { tipo: "leads", remitente, asunto: env.LEADS_ASUNTO || "Aviso de Mensaje" }).catch(() => null);
+  const ms = await correosDe(env, remitente).catch((e) => ({ mensajes: [], diagnostico: [{ buzon: "?", encontrados: 0, error: e.message }] }));
+  if (ms) {
+    d = { ok: true, mensajes: ms.mensajes }; viaMs = true;
+    await guardarEstadoLectura(env, { via: "Microsoft", buzones: ms.diagnostico });
+    // La primera vez se importa el último año para las estadísticas (sin avisar ni crear tarjetas).
+    // Si es la primera lectura de todas, lo de las últimas 48 h entra abajo como pendiente, sin avisar.
+    if (!(await env.DAN_KV.get("leads:historico"))) {
+      const yaLeido = await env.DAN_KV.get("leads:vistos");
+      await importarHistorico(env).catch((e) => console.error("Histórico Carolina", e.message));
+      if (!yaLeido) await env.DAN_KV.delete("leads:vistos");
+    }
+  } else if (env.DRIVE_WEBHOOK_URL && env.DRIVE_TOKEN) {
+    d = await script(env, { tipo: "leads", remitente, asunto: env.LEADS_ASUNTO || "Aviso de Mensaje" }).catch(() => null);
+    await guardarEstadoLectura(env, { via: "Gmail (script de Google)", buzones: [{ buzon: "Gmail", encontrados: d?.mensajes?.length || 0, ...(d?.ok ? {} : { error: d?.error || "sin respuesta" }) }] });
+  }
   if (!d?.ok) return [];
-  d.mensajes = (d.mensajes || []).filter((x) => /aviso de mensaje|lead/i.test(x.asunto + " " + x.texto.slice(0, 200)));
+  d.mensajes = (d.mensajes || []).filter(esAvisoCarolina);
   const vistos = await env.DAN_KV.get("leads:vistos", "json").catch(() => null);
   const primera = !vistos;
   const set = new Set(vistos || []);
+  const yaMes = new Set((await leerLeads(env, 2)).map((l) => l.id));
   const hechos = [];
-  for (const m of (d.mensajes || []).filter((x) => !set.has(x.id)).slice(0, 10)) {
+  for (const m of d.mensajes.filter((x) => !set.has(x.id) && !yaMes.has(idLead(x))).slice(0, 10)) {
     // La primera vez solo se apuntan (sin crear tarjetas ni avisar) para no repetir lo que ya se ha atendido
     hechos.push(await procesarCorreo(env, m, { avisar: !primera }));
     set.add(m.id);
   }
   if (hechos.length || primera) {
     await env.DAN_KV.put("leads:vistos", JSON.stringify([...set].slice(-500)));
-    if (!viaMs && (d.mensajes || []).length) await script(env, { tipo: "leads_ok", ids: (d.mensajes || []).map((x) => x.id) }).catch(() => {});
+    if (!viaMs && d.mensajes.length) await script(env, { tipo: "leads_ok", ids: d.mensajes.map((x) => x.id) }).catch(() => {});
   }
   await aviso24h(env).catch(() => {});
   return hechos;
+}
+const esAvisoCarolina = (x) => /aviso de mensaje|lead/i.test(x.asunto + " " + String(x.texto || "").slice(0, 300));
+const idLead = (m) => String(m.id).replace(/[^\w-]/g, "").slice(-24);
+
+// Estado de la última lectura (para el panel). Solo se escribe si cambia, para no gastar escrituras de KV.
+async function guardarEstadoLectura(env, e) {
+  const prev = await env.DAN_KV.get("leads:lectura", "json").catch(() => null);
+  const firma = JSON.stringify([e.via, e.buzones]);
+  const ahora = new Date().toISOString();
+  if (prev && prev.firma === firma && Date.now() - new Date(prev.fecha) < 36e5) return;
+  await env.DAN_KV.put("leads:lectura", JSON.stringify({ ...e, firma, fecha: ahora }));
+}
+
+// Avisos de Carolina del último año: se apuntan como "anterior" (cuentan en las estadísticas; no avisan,
+// no crean tarjetas, no salen como sin contestar). Una escritura por mes, clasificación por palabras clave.
+export async function importarHistorico(env, dias = 365) {
+  const ms = await correosDe(env, env.LEADS_REMITENTE || "uaeup2019@gmail.com", { horas: dias * 24, max: 1000 });
+  if (!ms) return { ok: false, motivo: "No hay correo de Microsoft conectado." };
+  const porMes = {};
+  const limite = new Date(Date.now() - 48 * 36e5).toISOString(); // lo reciente lo procesa la lectura normal
+  const yaLeidos = new Set((await env.DAN_KV.get("leads:vistos", "json").catch(() => null)) || []);
+  for (const m of ms.mensajes.filter((x) => esAvisoCarolina(x) && (x.fecha < limite || yaLeidos.has(x.id)))) {
+    const p = parsearCorreo(m.asunto, m.texto);
+    const creado = new Date(m.fecha || Date.now()).toISOString();
+    (porMes[creado.slice(0, 7)] ||= []).push({ id: idLead(m), creado, ...p, tipo: clasificarPalabras(p.texto), resumen: p.texto.slice(0, 120), direccion: "", urgente: false, estado: "anterior", importado: true, historial: [] });
+  }
+  let n = 0;
+  for (const [mes, nuevos] of Object.entries(porMes)) {
+    const lista = await leerMes(env, mes);
+    const ids = new Set(lista.map((l) => l.id));
+    const add = nuevos.filter((l) => !ids.has(l.id));
+    n += add.length;
+    if (add.length) await env.DAN_KV.put(`reg:lead:${mes}`, JSON.stringify([...lista, ...add].sort((a, b) => a.creado.localeCompare(b.creado)).slice(-1000)));
+  }
+  const vistos = new Set((await env.DAN_KV.get("leads:vistos", "json").catch(() => null)) || []);
+  for (const m of ms.mensajes) if (m.fecha < limite) vistos.add(m.id);
+  await env.DAN_KV.put("leads:vistos", JSON.stringify([...vistos].slice(-500)));
+  await env.DAN_KV.put("leads:historico", new Date().toISOString());
+  await guardarEstadoLectura(env, { via: "Microsoft", buzones: ms.diagnostico, historico: { encontrados: ms.mensajes.length, nuevos: n } });
+  return { ok: true, encontrados: ms.mensajes.length, importados: n, buzones: ms.diagnostico };
 }
 
 // Lead sin contestar más de 24 h -> un aviso (una sola vez)
@@ -163,7 +216,7 @@ async function aviso24h(env) {
 
 // ---------- Consultas y cambios (panel 👑 y voz) ----------
 export async function listaLeads(env, meses = 3) {
-  const ls = await leerLeads(env, meses);
+  const ls = (await leerLeads(env, meses)).filter((l) => l.estado !== "anterior");
   const cuenta = (f) => ls.filter(f).length;
   const resumen = {
     total: ls.length,
@@ -172,7 +225,7 @@ export async function listaLeads(env, meses = 3) {
     contactados: cuenta((l) => !["nuevo", "en_trello"].includes(l.estado)), visitas: cuenta((l) => ["visita", "presupuestado", "ganado"].includes(l.estado)),
     presupuestados: cuenta((l) => ["presupuestado", "ganado"].includes(l.estado)), ganados: cuenta((l) => l.estado === "ganado"), perdidos: cuenta((l) => l.estado === "perdido"),
   };
-  return { ok: true, resumen, leads: ls.slice(0, 60).map(conUrl) };
+  return { ok: true, resumen, leads: ls.filter((l) => l.estado !== "anterior").slice(0, 60).map(conUrl) };
 }
 export async function cambiarEstadoLead(env, id, estado, user, nota) {
   estado = norm(estado).replace(/\s+/g, "_").replace(/^presupuesto$/, "presupuestado").replace(/^contactad[oa]$/, "contactado");
@@ -188,30 +241,50 @@ export async function cambiarEstadoLead(env, id, estado, user, nota) {
   return { resultado: conUrl(l) };
 }
 // ---------- Estadísticas para el administrador ----------
-export async function statsCarolina(env, meses = 3) {
-  const ls = (await leerLeads(env, meses)).filter((l) => !l.importado);
-  const n = (f) => ls.filter(f).length;
-  const resp = ls.filter((l) => l.contactado_en).map((l) => (new Date(l.contactado_en) - new Date(l.creado)) / 36e5).filter((h) => h >= 0);
-  const media = resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null;
+export const PERIODOS_CAROLINA = { hoy: "Hoy", mes: "Este mes", m3: "3 meses", m6: "6 meses", anio: "Último año" };
+export async function statsCarolina(env, periodo = "m3") {
+  if (!PERIODOS_CAROLINA[periodo]) periodo = "m3";
+  const todos = await leerLeads(env, 13);
   const dia = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: TZ });
-  const ultimos = {};
-  for (let i = 29; i >= 0; i--) ultimos[new Date(Date.now() - i * 864e5).toLocaleDateString("sv-SE", { timeZone: TZ })] = 0;
-  for (const l of ls) if (dia(l.creado) in ultimos) ultimos[dia(l.creado)]++;
+  const hoy = hoyMadrid();
+  const desdeDe = { hoy: hoy, mes: hoy.slice(0, 8) + "01", m3: dia(Date.now() - 91 * 864e5), m6: dia(Date.now() - 182 * 864e5), anio: dia(Date.now() - 365 * 864e5) };
+  const enPeriodo = (k) => todos.filter((l) => dia(l.creado) >= desdeDe[k]);
+  const kpis = Object.fromEntries(Object.keys(PERIODOS_CAROLINA).map((k) => [k, enPeriodo(k).length]));
+  const sinContestar = todos.filter((l) => l.estado === "nuevo");
+  const ls = enPeriodo(periodo);
+  const n = (f) => ls.filter(f).length;
+  const gestionados = ls.filter((l) => l.estado !== "anterior");
+  const resp = gestionados.filter((l) => l.contactado_en).map((l) => (new Date(l.contactado_en) - new Date(l.creado)) / 36e5).filter((h) => h >= 0);
+  const media = resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null;
+  // Gráfica: por día (hasta 3 meses) o por mes (6 meses y año)
+  const grafica = {};
+  if (["hoy", "mes", "m3"].includes(periodo)) {
+    const ndias = periodo === "m3" ? 91 : 30;
+    for (let i = ndias - 1; i >= 0; i--) grafica[dia(Date.now() - i * 864e5)] = 0;
+    for (const l of todos) if (dia(l.creado) in grafica) grafica[dia(l.creado)]++;
+  } else {
+    const nm = periodo === "m6" ? 6 : 12;
+    const d = new Date();
+    for (let i = nm - 1; i >= 0; i--) grafica[new Date(d.getFullYear(), d.getMonth() - i, 15).toISOString().slice(0, 7)] = 0;
+    for (const l of todos) if (l.creado.slice(0, 7) in grafica) grafica[l.creado.slice(0, 7)]++;
+  }
   const porGestor = {};
   for (const l of ls) { const p = (l.historial || [])[0]?.por; if (p) porGestor[p] = (porGestor[p] || 0) + 1; }
-  const inst = ls.filter((l) => l.tipo === "instalacion");
+  const inst = gestionados.filter((l) => l.tipo === "instalacion");
   const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
-  const hoy = hoyMadrid(), mes = hoy.slice(0, 7);
+  const lectura = await env.DAN_KV.get("leads:lectura", "json").catch(() => null);
   return {
-    ok: true, meses,
-    total: ls.length, hoy: n((l) => dia(l.creado) === hoy), este_mes: n((l) => l.creado.slice(0, 7) === mes),
-    por_tipo: { averias: n((l) => l.tipo === "averia"), instalaciones: inst.length, otros: n((l) => l.tipo === "otro") },
+    ok: true, periodo, periodos: PERIODOS_CAROLINA, kpis, sin_contestar: sinContestar.length,
+    total: ls.length, anteriores_a_dan: n((l) => l.estado === "anterior"),
+    por_tipo: { averias: n((l) => l.tipo === "averia"), instalaciones: n((l) => l.tipo === "instalacion"), otros: n((l) => l.tipo === "otro") },
     averias_a_trello: n((l) => l.en_trello || l.estado === "en_trello"),
-    sin_contestar: n((l) => l.estado === "nuevo"), sin_contestar_24h: n((l) => l.estado === "nuevo" && Date.now() - new Date(l.creado) > 864e5),
-    respuesta_media_horas: media, contestados_en_24h_pct: pct(resp.filter((h) => h <= 24).length, ls.length),
+    sin_contestar_24h: sinContestar.filter((l) => Date.now() - new Date(l.creado) > 864e5).length,
+    respuesta_media_horas: media, contestados_en_24h_pct: pct(resp.filter((h) => h <= 24).length, gestionados.length),
     instalaciones: { total: inst.length, visita: inst.filter((l) => ["visita", "presupuestado", "ganado"].includes(l.estado)).length, presupuestado: inst.filter((l) => ["presupuestado", "ganado"].includes(l.estado)).length, ganadas: inst.filter((l) => l.estado === "ganado").length, perdidas: inst.filter((l) => l.estado === "perdido").length, conversion_pct: pct(inst.filter((l) => l.estado === "ganado").length, inst.length) },
-    contestados_por: porGestor, por_dia_30: ultimos,
+    contestados_por: porGestor, grafica, grafica_por: ["hoy", "mes", "m3"].includes(periodo) ? "día" : "mes",
     equipo: equipoCarolina(env),
+    lectura: lectura ? { fecha: lectura.fecha, via: lectura.via, buzones: lectura.buzones, historico: lectura.historico } : null,
+    historico_importado: await env.DAN_KV.get("leads:historico"),
   };
 }
 

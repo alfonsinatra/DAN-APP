@@ -396,7 +396,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   $("ceoMenu").classList.add("hidden");
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
-  if (a === "leads") return abrirStatsCarolina();
+  if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
   if (a === "correo" || a === "correo_conectar") {
     try {
       const st = await api("/api/correo/estado", {});
@@ -771,43 +771,37 @@ async function badgeCarolina() {
 }
 setInterval(() => { if (!document.hidden) badgeCarolina(); }, 180000);
 // Administrador: solo cifras
-async function abrirStatsCarolina() {
-  $("leadsTit").textContent = "📞 Carolina · estadísticas"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…";
+let periodoCarolina = "m3";
+async function abrirStatsCarolina(periodo) {
+  if (periodo) periodoCarolina = periodo;
+  $("leadsTit").textContent = "📞 Carolina · estadísticas"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = "";
+  if (!$("leadsBody").querySelector(".car-kpis")) $("leadsBody").innerHTML = "Cargando…";
   const e = escapeHtml;
   try {
-    const d = await api("/api/leads/stats", {});
-    const dias = Object.entries(d.por_dia_30), max = Math.max(1, ...dias.map(([, v]) => v));
+    const d = await api("/api/leads/stats", { periodo: periodoCarolina });
+    const barras = Object.entries(d.grafica), max = Math.max(1, ...barras.map(([, v]) => v));
     const fila = (k, v) => `<div class="stat-line"><span>${k}</span> <b>${v}</b></div>`;
+    const tarjetas = Object.entries(d.periodos).map(([k, t]) => `<button class="car-kpi ${k === d.periodo ? "on" : ""}" data-p="${k}"><b>${d.kpis[k]}</b><span>${t}</span></button>`).join("") +
+      `<button class="car-kpi alerta" data-p="sin"><b>${d.sin_contestar}</b><span>Sin contestar</span></button>`;
+    const fmt = (iso) => new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const lect = d.lectura ? `Última lectura: ${fmt(d.lectura.fecha)} · ${e(d.lectura.via)} · ` + d.lectura.buzones.map((b) => `${e(b.buzon)} ${b.error ? "⚠️ " + e(b.error) : "✅"}`).join(" · ") +
+      (d.historico_importado ? ` · Último año importado el ${fmt(d.historico_importado)}${d.lectura.historico ? ` (${d.lectura.historico.encontrados} avisos)` : ""}` : "") : "Todavía no se ha leído el correo (se lee cada 5 minutos cuando está conectado en 👑 → Conectar mi correo).";
     $("leadsBody").innerHTML =
-      `<div class="car-kpis">${[["Hoy", d.hoy], ["Este mes", d.este_mes], ["3 meses", d.total], ["Sin contestar", d.sin_contestar]].map(([k, v]) => `<div class="car-kpi"><b>${v}</b><span>${k}</span></div>`).join("")}</div>` +
-      `<h4 class="av-h">Llamadas por día (30 días)</h4><div class="car-barras">${dias.map(([f, v]) => `<div class="car-barra" title="${f}: ${v}"><i style="height:${Math.round((v / max) * 100)}%"></i></div>`).join("")}</div>` +
-      `<h4 class="av-h">Por tipo</h4>` + fila("🔧 Averías", `${d.por_tipo.averias} (${d.averias_a_trello} a Trello)`) + fila("🚪 Instalación / presupuesto", d.por_tipo.instalaciones) + fila("💬 Otros", d.por_tipo.otros) +
+      `<div class="car-kpis">${tarjetas}</div>` +
+      `<div class="small car-lectura">${lect} <button class="mini car-releer">🔄 Releer el último año</button></div>` +
+      `<h4 class="av-h">${e(d.periodos[d.periodo])}: llamadas por ${d.grafica_por}</h4><div class="car-barras">${barras.map(([f, v]) => `<div class="car-barra" title="${f}: ${v}"><i style="height:${Math.round((v / max) * 100)}%"></i></div>`).join("")}</div>` +
+      `<h4 class="av-h">Por tipo (${d.total})</h4>` + fila("🔧 Averías", `${d.por_tipo.averias}${d.averias_a_trello ? ` (${d.averias_a_trello} a Trello)` : ""}`) + fila("🚪 Instalación / presupuesto", d.por_tipo.instalaciones) + fila("💬 Otros", d.por_tipo.otros) +
+      (d.anteriores_a_dan ? `<div class="small">${d.anteriores_a_dan} de ellos son de antes de DAN: cuentan como llamadas, pero no en respuesta ni conversión.</div>` : "") +
       `<h4 class="av-h">Respuesta</h4>` + fila("Tiempo medio hasta contestar", d.respuesta_media_horas == null ? "—" : d.respuesta_media_horas + " h") + fila("Contestados en menos de 24 h", d.contestados_en_24h_pct + " %") + fila("⏰ Más de 24 h sin contestar", d.sin_contestar_24h) +
       `<h4 class="av-h">Instalaciones: de llamada a trabajo</h4>` + fila("Visitas", d.instalaciones.visita) + fila("Presupuestados", d.instalaciones.presupuestado) + fila("✅ Ganados", d.instalaciones.ganadas) + fila("❌ Perdidos", d.instalaciones.perdidas) + fila("Conversión", d.instalaciones.conversion_pct + " %") +
       `<h4 class="av-h">Quién contesta</h4>` + (Object.keys(d.contestados_por).length ? Object.entries(d.contestados_por).map(([k, v]) => fila(e(k), v)).join("") : `<div class="stat-line">Todavía nadie.</div>`) +
       `<div class="small" style="margin-top:10px">Los avisos los gestionan ${e(d.equipo.join(", "))}.</div>`;
-  } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
-}
-$("leadsClose").onclick = () => $("leadsPanel").classList.add("hidden");
-async function cargarLeads() {
-  const e = escapeHtml;
-  try {
-    const d = await api("/api/leads", {});
-    const r = d.resumen;
-    $("leadsBody").innerHTML = `<div class="stat-line">Últimos 3 meses: <b>${r.total}</b> llamadas · ${r.instalaciones} presupuestos · ${r.averias} averías · ${r.otros} otros</div>
-      <div class="stat-line">Sin contestar <b>${r.sin_contestar}</b>${r.sin_contestar_24h ? ` (⏰ ${r.sin_contestar_24h} más de 24 h)` : ""} · visitas ${r.visitas} · presupuestados ${r.presupuestados} · ganados <b>${r.ganados}</b> · perdidos ${r.perdidos}</div>` +
-      (d.leads.length ? d.leads.map((l) => `<div class="averia lead ${l.estado === "nuevo" ? "urgente" : ""}" data-id="${e(l.id)}">
-        <div class="av-tit">${e(l.nombre)} <span class="prio ${l.urgente ? "urg" : ""}">${l.urgente ? "🚨 " : ""}${LEAD_TIPO[l.tipo] || l.tipo}</span>${l.en_trello ? ' <span class="prio">en Trello</span>' : ""}</div>
-        <div>${e(l.resumen || l.texto)}</div>
-        <div class="small">${new Date(l.creado).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${e(l.telefono || l.email || "sin contacto")} · ${LEAD_EST[l.estado] || l.estado}${l.horas_sin_contestar >= 24 ? ` · ⏰ ${l.horas_sin_contestar} h` : ""}</div>
-        <div class="av-acc">${l.whatsapp ? `<a class="btn whatsapp lead-wa" href="${e(l.whatsapp)}" target="_blank" rel="noopener">📲 WhatsApp</a>` : ""}${l.telefono ? `<a class="btn lead-tel" href="tel:${e(l.telefono)}">📞</a>` : ""}
-          <select class="lead-est">${Object.entries(LEAD_EST).filter(([k]) => k !== "en_trello" || l.estado === "en_trello").map(([k, v]) => `<option value="${k}" ${k === l.estado ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")
-        : `<div class="stat-line">Todavía no ha llegado ningún aviso de Carolina.</div>`);
-    const b = $("leadsBody");
-    const cambiar = async (id, estado) => { try { await api("/api/leads/estado", { id, estado }); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; } cargarLeads(); badgeCarolina(); };
-    b.querySelectorAll(".lead-est").forEach((s) => (s.onchange = () => cambiar(s.closest(".lead").dataset.id, s.value)));
-    // Al abrir el WhatsApp o llamar, queda como contactado (si estaba sin contestar)
-    b.querySelectorAll(".lead-wa, .lead-tel").forEach((a) => a.addEventListener("click", () => { const c = a.closest(".lead"); if (c.classList.contains("urgente")) setTimeout(() => cambiar(c.dataset.id, "contactado"), 300); }));
+    $("leadsBody").querySelectorAll(".car-kpi").forEach((b) => (b.onclick = () => b.dataset.p === "sin" ? ($("leadsMsg").textContent = d.sin_contestar ? `${d.sin_contestar} sin contestar (${d.sin_contestar_24h} con más de 24 h). Los gestionan ${d.equipo.join(", ")}.` : "No hay ninguno sin contestar. 👍") : abrirStatsCarolina(b.dataset.p)));
+    $("leadsBody").querySelector(".car-releer").onclick = async () => {
+      $("leadsMsg").textContent = "Leyendo el correo del último año…";
+      try { const r = await api("/api/leads/importar", {}); $("leadsMsg").textContent = r.ok ? `Leídos ${r.encontrados} avisos de Carolina, ${r.importados} nuevos añadidos.` : "⚠️ " + (r.motivo || "No se ha podido leer"); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; }
+      abrirStatsCarolina();
+    };
   } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
 }
 
