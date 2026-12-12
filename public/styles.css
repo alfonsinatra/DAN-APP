@@ -274,3 +274,6 @@ body.conduccion .state-label { font-size: 9px; letter-spacing: .14em; white-spac
 .anular-sel { margin:8px 0 4px; padding:10px; border:1px solid #ff5a6e; border-radius:12px; background:rgba(58,15,22,.55); display:flex; flex-direction:column; gap:8px; }
 .anular-motivos { display:flex; flex-wrap:wrap; gap:6px; }
 .anular-txt { width:100%; box-sizing:border-box; padding:10px; border-radius:10px; border:1px solid #5b2a33; background:#120509; color:#fff; font:inherit; }
+
+.lead .lead-est { flex:1 1 auto; min-width:0; padding:10px; border-radius:12px; background:#0a1a30; color:#e8f7ff; border:1px solid #1f4a78; font:inherit; }
+.lead .btn.whatsapp { flex:0 0 auto; }

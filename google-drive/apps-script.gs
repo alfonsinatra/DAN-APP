@@ -33,6 +33,8 @@ function doPost(e) {
     if (d.tipo === 'manuales') return out(listarManuales());
     if (d.tipo === 'manual') return out(leerManual(d.id));
     if (d.tipo === 'backup') return out(guardarCopia(d.nombre, d.datos));
+    if (d.tipo === 'leads') return out(leerLeads(d.remitente, d.asunto));
+    if (d.tipo === 'leads_ok') return out(marcarLeads(d.ids || []));
     const sub = CARPETAS[d.tipo];
     if (!sub) return out({ ok: false, error: 'Tipo desconocido' });
     const raiz = carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ);
@@ -129,6 +131,26 @@ function out(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// ---------- Clientes del chatbot telefónico ----------
+// Los correos "Aviso de Mensaje ..." tienen que llegar a este Gmail (reenvío desde adm@dotics.es
+// o añadiendo este correo como destinatario en el chatbot). DAN los recoge cada 5 minutos.
+const ETIQUETA_LEADS = 'DAN-leido';
+function leerLeads(remitente, asunto) {
+  const q = 'from:(' + (remitente || 'uaeup2019@gmail.com') + ') subject:("' + (asunto || 'Aviso de Mensaje') + '") newer_than:2d -label:' + ETIQUETA_LEADS;
+  const mensajes = [];
+  GmailApp.search(q, 0, 20).forEach(function (th) {
+    th.getMessages().forEach(function (m) {
+      mensajes.push({ id: m.getId(), asunto: m.getSubject(), fecha: m.getDate().toISOString(), texto: m.getPlainBody().slice(0, 4000) });
+    });
+  });
+  return { ok: true, mensajes: mensajes };
+}
+function marcarLeads(ids) {
+  const et = GmailApp.getUserLabelByName(ETIQUETA_LEADS) || GmailApp.createLabel(ETIQUETA_LEADS);
+  ids.forEach(function (id) { try { GmailApp.getMessageById(id).getThread().addLabel(et); } catch (e) {} });
+  return { ok: true };
+}
+
 // Para dar permisos la primera vez: selecciona esta función y pulsa Ejecutar
 function probar() {
   const raiz = carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ);
@@ -141,4 +163,5 @@ function probar() {
   const hoy = Utilities.formatDate(new Date(), 'Europe/Madrid', 'yyyy-MM-dd');
   const man = Utilities.formatDate(new Date(Date.now() + 86400000), 'Europe/Madrid', 'yyyy-MM-dd');
   Logger.log('Citas de hoy: ' + agenda(hoy, man).citas.length);
+  Logger.log('Correos del chatbot sin leer por DAN: ' + leerLeads().mensajes.length);
 }

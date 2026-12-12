@@ -87,6 +87,7 @@
   <!-- Cierre del parte: fotos + firma -->
   <div id="ceoMenu" class="ceo-menu hidden" role="menu" aria-label="Funciones de administrador">
     <div class="ceo-tit">👑 Funciones de CEO</div>
+    <button data-a="leads">📞 <span>Clientes del chatbot</span></button>
     <button data-a="stats">📊 <span>Estadísticas de uso</span></button>
     <button data-a="presupuestos">💶 <span>Presupuestos y margen</span></button>
     <button data-a="equipo">🗺️ <span>Mapa del equipo</span></button>
@@ -112,6 +113,14 @@
     <div class="av-ejemplo">Di por ejemplo: «voy a la de Severo Ochoa», «anula la urgente, ya se la han arreglado» o «da de alta una avería».</div>
     <div id="averiasMsg" class="stats-msg"></div>
     <div id="averiasBody" class="stats-body"></div>
+  </section>
+  <section id="leadsPanel" class="stats-panel hidden" aria-label="Clientes del chatbot">
+    <div class="stats-head">
+      <b>📞 Clientes del chatbot</b>
+      <button id="leadsClose" class="icon-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="leadsMsg" class="stats-msg"></div>
+    <div id="leadsBody" class="stats-body"></div>
   </section>
   <section id="statsPanel" class="stats-panel hidden" aria-label="Estadísticas">
     <div class="stats-head">

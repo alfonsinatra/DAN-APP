@@ -1,6 +1,7 @@
 // Funciones de administrador (CEO): registro de presupuestos y partes, embudo de presupuestos,
 // horas por técnico, preguntas libres sobre la empresa, avisos, mapa del equipo y resumen semanal.
 // Todo solo para el administrador (ADMINS). Se guarda en DAN_KV por meses: reg:pres:AAAA-MM y reg:parte:AAAA-MM.
+import { listaLeads, cambiarEstadoLead, avisosLeads } from "./leads.js";
 import { esAdmin } from "./recordatorios.js";
 import { eur } from "./presupuesto.js";
 import { resumen } from "./estadisticas.js";
@@ -170,18 +171,18 @@ export const TOOL_EMPRESA = {
     "Úsala para preguntas como '¿cuánto hemos presupuestado a Serveo este año?', '¿qué presupuestos siguen pendientes?', '¿cuántas horas ha hecho Vasyl este mes?', " +
     "'el presupuesto DAN-DOT-0005 lo han aceptado', '¿qué margen real hemos sacado en la obra de Serveo?' (margen_obras) " +
     "o 'el parte DAN-PT-DOT-0003 es del presupuesto DAN-DOT-0005 y llevó 120 € de material' (vincular_parte, con numero = presupuesto). " +
-    "averias: averías del mes (creadas, aceptadas, resueltas, anuladas con motivo, devueltas). encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. Los importes son sin IVA.",
+    "averias: averías del mes (creadas, aceptadas, resueltas, anuladas con motivo, devueltas). encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. leads: clientes que han llamado al chatbot telefónico (sin contestar, contactados, visitas, presupuestados, ganados, perdidos; cada uno con su WhatsApp preparado). estado_lead: cambia el estado de uno (numero = nombre, teléfono o id; estado = contactado, visita, presupuestado, ganado o perdido; texto = nota opcional). Los importes son sin IVA.",
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: ["accion", "desde", "hasta", "texto", "numero", "estado", "parte", "coste_material"],
     properties: {
-      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte", "encuestas", "reclamar", "averias"] },
+      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte", "encuestas", "reclamar", "averias", "leads", "estado_lead"] },
       desde: { type: "string", description: "AAAA-MM-DD. Por defecto el 1 de enero del año actual." },
       hasta: { type: "string", description: "AAAA-MM-DD. Por defecto hoy." },
       texto: { type: "string", description: "Filtro opcional: cliente, técnico, empresa (DOTICS/NANS), estado o palabra del título. Vacío = todo." },
-      numero: { type: "string", description: "cambiar_estado: número del presupuesto (ej. DAN-DOT-0005). Vacío si no." },
-      estado: { type: "string", description: "cambiar_estado: pendiente, aceptado o rechazado. Vacío si no." },
+      numero: { type: "string", description: "cambiar_estado: número del presupuesto (ej. DAN-DOT-0005). estado_lead: nombre, teléfono o id del cliente del chatbot. Vacío si no." },
+      estado: { type: "string", description: "cambiar_estado: pendiente, aceptado o rechazado. estado_lead: contactado, visita, presupuestado, ganado o perdido. Vacío si no." },
       parte: { type: "string", description: "vincular_parte: número del parte (ej. DAN-PT-DOT-0003). Vacío si no." },
       coste_material: { type: ["number", "null"], description: "vincular_parte: coste del material de ese parte en euros sin IVA. null si no se cambia." },
     },
@@ -201,6 +202,8 @@ export async function datosEmpresa(env, input, user) {
   if (input?.accion === "encuestas") return { resultado: await resumenEncuestas(env, 6) };
   if (input?.accion === "averias") return { resultado: { ...(await resumenAverias(env, 1)), nota: "Mes en curso. Solo cuenta lo hecho desde DAN (crear, aceptar, resolver con parte, anular, devolver)." } };
   if (input?.accion === "reclamar") return reclamarUno(env, input.numero);
+  if (input?.accion === "leads") { const r = await listaLeads(env, 3); return { resultado: { ...r, leads: r.leads.slice(0, 25).map(({ historial, ...l }) => l), nota: "Clientes del chatbot telefónico. Nunca se escribe al cliente solo: el WhatsApp lo manda una persona." } }; }
+  if (input?.accion === "estado_lead") return cambiarEstadoLead(env, input.numero, input.estado, user, input.texto);
   if (input?.accion === "margen_obras") {
     const r = await margenObras(env, desde, hasta, input?.texto);
     return { resultado: { ...r, obras: r.obras.map(({ venta_c, margen_c, ...o }) => o), nota: "Coste real = horas de los partes vinculados x coste por hora + material + subcontrata." } };
@@ -245,6 +248,7 @@ export async function avisosAdmin(env) {
   const ag = await leerAgenda(env, hoy, 7).catch(() => null);
   const mSin = ag?.ok ? ag.citas.filter((c) => /^\s*\(M\)/i.test(c.titulo || "") && !c.tecnico) : [];
   if (mSin.length) avisos.push({ tipo: "mantenimientos", texto: `${mSin.length} mantenimiento${mSin.length > 1 ? "s" : ""} (M) en los próximos 7 días sin técnico asignado` });
+  avisos.push(...(await avisosLeads(env).catch(() => [])));
   const st = await env.DAN_KV.get(`stats:${hoy}`, "json").catch(() => null);
   if (st?.errores >= 3) avisos.push({ tipo: "errores", texto: `Hoy ha habido ${st.errores} errores en la app` });
   return avisos;

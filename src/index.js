@@ -19,6 +19,7 @@ import { copiaSeguridad } from "./backup.js";
 import { anularAveria, resumenAverias } from "./trello.js";
 import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
+import { leadsNuevos, listaLeads, cambiarEstadoLead } from "./leads.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
@@ -38,6 +39,8 @@ export default {
         const nuevas = await averiasNuevas(env);
         for (const a of nuevas.slice(0, 5)) await enviarPush(env, "todos", { title: tituloAviso(a), body: [a.descripcion, a.cliente].filter(Boolean).join(" · ").slice(0, 160), url: "/?averias=1", tag: "averia-" + a.id });
       })().catch((e) => console.error("Averías", e?.message)));
+      // Clientes del chatbot telefónico (correos) -> Trello o lead comercial
+      ctx.waitUntil(leadsNuevos(env).catch((e) => console.error("Leads", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
@@ -108,6 +111,16 @@ export default {
       if (url.pathname === "/api/averias/anular" && request.method === "POST") {
         const b = await request.json().catch(() => ({}));
         const out = await anularAveria(env, String(b.id || ""), b.motivo, user).catch((e) => ({ error: e.message }));
+        return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+      }
+      if (url.pathname === "/api/leads") {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        return json(await listaLeads(env, 3));
+      }
+      if (url.pathname === "/api/leads/estado" && request.method === "POST") {
+        if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
+        const b = await request.json().catch(() => ({}));
+        const out = await cambiarEstadoLead(env, String(b.id || ""), b.estado, user, b.nota);
         return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
       }
       if (url.pathname === "/api/averias/config") {
