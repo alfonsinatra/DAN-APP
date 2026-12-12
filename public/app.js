@@ -594,6 +594,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   if (a === "rrhh") return abrirRRHH("pendientes");
   if (a === "legal") return abrirLegal();
   if (a === "cae") return abrirCAE("resumen");
+  if (a === "personal") return abrirPersonal();
   if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
   if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
   if (a === "correo" || a === "correo_conectar") {
@@ -1763,6 +1764,7 @@ const ACCESOS = [
   { id: "fichequipo", ico: "⏱️", txt: "Fichajes equipo", ver: () => fichRol.oficina, run: () => { fichVista = "hoy"; fichDetalle = null; abrirFichajes(); } },
   { id: "cae", ico: "📁", txt: "Plataformas", ver: () => fichRol.oficina, run: () => abrirCAE("resumen"), badge: () => portalAvisos.cae || 0 },
   { id: "legal", ico: "⚖️", txt: "Legal RR. HH.", ver: () => fichRol.oficina, run: () => abrirLegal() },
+  { id: "personal", ico: "👥", txt: "Personal", ver: () => fichRol.oficina, run: () => abrirPersonal() },
   { id: "fichar", ico: "🕗", txt: "Fichar", ver: () => fichRol.ficha, run: () => abrirFichajes({ mio: true }) },
   { id: "vacaciones", ico: "🏖️", txt: "Mis vacaciones", ver: () => !fichRol.dueno, run: () => abrirRRHH("mio") },
   { id: "portal", ico: "👤", get txt() { return fichRol.oficina ? "Portal empleado" : "Mi portal"; }, ver: () => !fichRol.dueno, run: () => abrirPortal() },
@@ -1862,9 +1864,78 @@ try { barraUsuario = JSON.parse(localStorage.getItem("dan_barra") || "null"); } 
 new MutationObserver(badgesBarra).observe($("averiasBadge"), { childList: true, attributes: true });
 new MutationObserver(badgesBarra).observe($("portalBadge"), { childList: true, attributes: true });
 
+// ---------------- 👥 Personal: altas, bajas y cambios (dirección y RR. HH.) ----------------
+let persDatos = null;
+const COLOR_HEX = { 1: "#7986cb", 2: "#33b679", 3: "#8e24aa", 4: "#e67c73", 5: "#f6bf26", 6: "#f4511e", 7: "#039be5", 8: "#616161", 9: "#3f51b5", 10: "#0b8043", 11: "#d50000" };
+const IDIOMA_TXT = { es: "Español", uk: "Ucraniano", ru: "Ruso", ro: "Rumano", en: "Inglés" };
+function abrirPersonal() {
+  $("personalPanel").classList.remove("hidden"); $("personalMsg").textContent = "";
+  cargarPersonal();
+}
+$("personalClose").onclick = () => $("personalPanel").classList.add("hidden");
+async function cargarPersonal() {
+  $("personalBody").innerHTML = "Cargando…";
+  try { persDatos = await api("/api/personal/ver", {}); pintarPersonal(); } catch (e) { $("personalBody").innerHTML = `<div class="stat-line">⚠️ ${escF(e.message)}</div>`; }
+}
+function tarjetaPersona(x) {
+  const d = persDatos;
+  return `<div class="pers-card ${x.activo ? "" : "pers-baja"}" data-n="${escF(x.nombre)}"><div class="pers-h"><b>${(x.colores || []).map((c) => `<i class="pers-dot" style="background:${COLOR_HEX[c] || "#888"}" title="${escF(d.colores[c] || c)}"></i>`).join("")}${escF(x.nombre)}</b><span>${escF(d.roles[x.rol] || x.rol)}</span></div>
+    <div class="plant-c"><span class="fich-chip">🏢 ${escF(x.empresa)}</span>${x.ficha ? `<span class="fich-chip">⏱️ ficha</span>` : ""}${x.carolina ? `<span class="fich-chip">📞 Carolina</span>` : ""}${x.idioma && x.idioma !== "es" ? `<span class="fich-chip">🌐 ${escF(IDIOMA_TXT[x.idioma])}</span>` : ""}${x.vacaciones ? `<span class="fich-chip">🏖️ ${escF(String(x.vacaciones))} días</span>` : ""}
+      <span class="fich-chip pers-cod" data-c="${escF(x.codigo)}">🔑 ••••</span></div>
+    ${x.activo ? "" : `<div class="small">De baja desde ${escF(x.baja || "")}${x.motivo_baja ? ` · ${escF(x.motivo_baja)}` : ""}</div>`}
+    <div class="plant-acc">${x.activo ? `<button class="btn fich-mini" data-ed="${escF(x.nombre)}">✏️ Editar</button><button class="btn fich-mini" data-baja="${escF(x.nombre)}">⛔ Dar de baja</button>` : `<button class="btn fich-mini" data-re="${escF(x.nombre)}">↩️ Reactivar</button>`}</div></div>`;
+}
+function pintarPersonal() {
+  const d = persDatos, act = d.personas.filter((x) => x.activo), bajas = d.personas.filter((x) => !x.activo);
+  $("personalBody").innerHTML = `<button class="btn primary fich-grande" id="persAlta">＋ DAR DE ALTA A ALGUIEN</button>
+    <h4>En plantilla (${act.length})</h4><div class="plantilla">${act.map(tarjetaPersona).join("")}</div>
+    ${bajas.length ? `<h4>De baja (${bajas.length})</h4><div class="plantilla">${bajas.map(tarjetaPersona).join("")}</div>` : ""}
+    <div class="fich-nota">Una baja quita el acceso a DAN al momento y la persona deja de salir en listas, avisos, agenda y fichajes. Su historial (fichajes, partes, vacaciones, documentos) se conserva y se puede reactivar. También puedes decírselo a DAN: «da de alta a Iván como técnico» o «da de baja a Pedro».</div>
+    ${d.cambios?.length ? `<h4>Últimos cambios</h4>${d.cambios.slice(0, 8).map((c) => `<div class="small">${escF(new Date(c.cuando).toLocaleDateString("es-ES"))} · ${escF(c.por)}: ${escF(c.accion)} ${escF(c.nombre)}</div>`).join("")}` : ""}`;
+  $("persAlta").onclick = () => formPersona(null, $("persAlta"));
+  $("personalBody").querySelectorAll(".pers-cod").forEach((c) => (c.onclick = () => { c.textContent = c.textContent.includes("•") ? "🔑 " + c.dataset.c : "🔑 ••••"; }));
+  $("personalBody").querySelectorAll("[data-ed]").forEach((b) => (b.onclick = () => formPersona(d.personas.find((x) => x.nombre === b.dataset.ed), b.closest(".pers-card"))));
+  $("personalBody").querySelectorAll("[data-baja]").forEach((b) => (b.onclick = async () => {
+    const n = b.dataset.baja;
+    if (!confirm(`¿Dar de baja a ${n}? Perderá el acceso a DAN ahora mismo. Su historial se conserva.`)) return;
+    const motivo = prompt("Motivo (opcional):", "") ?? "";
+    cambioPersonal({ accion: "baja", nombre: n, motivo });
+  }));
+  $("personalBody").querySelectorAll("[data-re]").forEach((b) => (b.onclick = () => { if (confirm(`¿Reactivar a ${b.dataset.re} con su código de antes?`)) cambioPersonal({ accion: "reactivar", nombre: b.dataset.re }); }));
+}
+async function cambioPersonal(b) {
+  try { const r = await api("/api/personal/cambiar", b); await cargarPersonal(); $("personalMsg").textContent = "✅ " + r.texto; $("personalPanel").scrollTo(0, 0); }
+  catch (e) { $("personalMsg").textContent = "⚠️ " + e.message; }
+}
+function formPersona(x, donde) {
+  document.querySelectorAll(".pers-form").forEach((f) => f.remove());
+  const d = persDatos, alta = !x, v = x || { rol: "tecnico", empresa: "DOTICS", ficha: true, idioma: "es", colores: [] };
+  const opts = (o, sel) => Object.entries(o).map(([k, t]) => `<option value="${escF(k)}" ${String(k) === String(sel) ? "selected" : ""}>${escF(t)}</option>`).join("");
+  const colorSel = (v.colores || [])[0] || "";
+  const f = document.createElement("div"); f.className = "fich-form cae-form pers-form";
+  f.innerHTML = `<b>${alta ? "Alta de personal" : "Editar " + escF(x.nombre)}</b>
+    ${alta ? `<input id="pfNom" placeholder="Nombre (como aparecerá en DAN)">` : ""}
+    <label>Rol <select id="pfRol">${opts(d.roles, v.rol)}</select></label>
+    <label>Empresa <select id="pfEmp">${opts(Object.fromEntries(d.empresas.map((e) => [e, e])), v.empresa)}</select></label>
+    <label>Color en Calendar <select id="pfCol"><option value="">Sin color</option>${Object.entries(d.colores).map(([c, t]) => `<option value="${c}" ${String(c) === String(colorSel) ? "selected" : ""}>${escF(t)}${d.ocupados[c] && d.ocupados[c] !== x?.nombre ? ` (ya es de ${escF(d.ocupados[c])})` : ""}</option>`).join("")}</select></label>
+    <label class="cae-chk"><input type="checkbox" id="pfFicha" ${v.ficha ? "checked" : ""}> Ficha (registro de jornada)</label>
+    <label class="cae-chk"><input type="checkbox" id="pfCar" ${v.carolina ? "checked" : ""}> Gestiona los avisos de Carolina</label>
+    <label>Días de vacaciones <input type="number" id="pfVac" min="0" max="60" placeholder="22" value="${escF(v.vacaciones || "")}"></label>
+    <label>Idioma <select id="pfIdi">${opts(IDIOMA_TXT, v.idioma || "es")}</select></label>
+    <input id="pfMail" type="email" placeholder="Correo (opcional)" value="${escF(v.email || "")}">
+    <label>Código de acceso <input id="pfCod" placeholder="${alta ? "Vacío = lo genera DAN" : "Igual que ahora"}" value=""></label>
+    ${alta ? `<label class="cae-chk"><input type="checkbox" id="pfCae" checked> Crear su ficha en Plataformas documentales</label>` : `<button class="btn fich-mini" id="pfNuevoCod">🔄 Generar código nuevo (cierra su sesión)</button>`}
+    <div class="av-acc"><button class="btn primary" id="pfG">${alta ? "Dar de alta" : "Guardar"}</button><button class="btn" id="pfC">Cancelar</button></div>`;
+  donde.after(f); f.scrollIntoView({ block: "nearest" });
+  f.querySelector("#pfC").onclick = () => f.remove();
+  const datos = () => ({ rol: $("pfRol").value, empresa: $("pfEmp").value, color: $("pfCol").value ? +$("pfCol").value : 0, ficha: $("pfFicha").checked, carolina: $("pfCar").checked, vacaciones: +$("pfVac").value || 0, idioma: $("pfIdi").value, email: $("pfMail").value, codigo: $("pfCod").value.trim() || undefined });
+  f.querySelector("#pfG").onclick = () => alta ? cambioPersonal({ accion: "alta", nombre: $("pfNom").value, ...datos(), cae: $("pfCae").checked }) : cambioPersonal({ accion: "editar", nombre: x.nombre, ...datos() });
+  if (!alta) f.querySelector("#pfNuevoCod").onclick = () => { if (confirm(`¿Generar un código nuevo para ${x.nombre}? Tendrá que entrar con el nuevo.`)) cambioPersonal({ accion: "editar", nombre: x.nombre, nuevo_codigo: true }); };
+}
+
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
-  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel", "caePanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel", "caePanel", "personalPanel"].map((id) => document.getElementById(id)).filter(Boolean);
   const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
   const obsP = new MutationObserver(mirar);
   paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));

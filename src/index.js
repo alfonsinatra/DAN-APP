@@ -25,6 +25,7 @@ import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
 import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
+import { conPersonal, sesionValida, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
 import { IDIOMAS, idiomaDe, instruccionIdioma } from "./idioma.js";
 import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
@@ -39,6 +40,7 @@ export default {
   // Cron de Cloudflare (wrangler.toml [triggers]): resumen semanal al administrador cada lunes
   // Lunes: resumen semanal + copia de seguridad en Drive. Cada día: aviso de presupuestos para reclamar.
   async scheduled(event, env, ctx) {
+    env = await conPersonal(env).catch(() => env);
     if (event.cron === "*/5 * * * *") {
       // Averías nuevas en Trello -> aviso push a todos los técnicos
       ctx.waitUntil((async () => {
@@ -61,6 +63,8 @@ export default {
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // La plantilla (altas/bajas) vive en KV; si aún no se ha tocado, se usa TECNICOS tal cual
+    if (url.pathname.startsWith("/api/")) env = await conPersonal(env).catch(() => env);
     // Verificación de la app Android (pantalla completa sin barra del navegador)
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     // Vuelta del inicio de sesión de Microsoft (conectar el correo del administrador)
@@ -200,6 +204,16 @@ export default {
         if (url.pathname === "/api/fichaje/enviar-informe") return json(await informeMensual(env, { mes: /^\d{4}-\d{2}$/.test(b.mes || "") ? b.mes : undefined, forzar: true }));
         return json({ error: "Ruta no encontrada" }, 404);
       }
+      // 👥 Personal: altas, bajas y cambios (dirección y RR. HH.)
+      if (url.pathname.startsWith("/api/personal/")) {
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        if (!gestionaPersonal(env, user)) return json({ error: "Solo para la dirección y RR. HH." }, 403);
+        const b = await request.json().catch(() => ({}));
+        const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+        if (url.pathname === "/api/personal/ver") return res(await verPersonal(env, user));
+        if (url.pathname === "/api/personal/cambiar") return res(await cambiarPersonal(env, user, b));
+        return json({ error: "Ruta no encontrada" }, 404);
+      }
       // 📁 Plataformas documentales (CAE) — Sandra y dirección
       if (url.pathname.startsWith("/api/cae/")) {
         if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
@@ -316,7 +330,8 @@ function parseTecnicos(env) {
 
 async function hmac(env, data) {
   // La clave depende de la lista de técnicos: si se cambia un código, sus sesiones caducan.
-  const secret = `${env.TECNICOS || ""}|${env.ANTHROPIC_API_KEY || ""}`;
+  // (con la plantilla en KV se sigue usando el TECNICOS original, para no cerrar las sesiones de todos al migrar)
+  const secret = `${env._TECNICOS_SEMILLA ?? env.TECNICOS ?? ""}|${env.ANTHROPIC_API_KEY || ""}`;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
   return b64url(new Uint8Array(sig));
@@ -355,6 +370,7 @@ async function checkToken(request, env) {
   if ((await hmac(env, `${n}.${exp}`)) !== sig) return null;
   const name = new TextDecoder().decode(Uint8Array.from(atob(n.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
   // Si el técnico ya no está en la lista, se le cierra la sesión
+  if (!sesionValida(env, name, Number(exp) - TOKEN_DAYS * 86400_000)) return null; // le cambiaron el código
   return [...parseTecnicos(env).values()].includes(name) ? name : null;
 }
 
@@ -438,6 +454,7 @@ async function chat(request, env, user, ctx) {
         ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
         ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
         ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
+        ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
         ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
@@ -501,6 +518,11 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_PERSONAL.name) {
+        const out = await personalTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }
       if (block.name === TOOL_CAE.name) {

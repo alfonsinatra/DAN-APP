@@ -124,6 +124,9 @@ Carolina es el chatbot que coge el teléfono de particulares. Sus avisos los ges
 - Herramienta "documentacion" (solo Sandra y la dirección): qué caduca, semáforo, si un trabajador puede entrar en un cliente o plataforma en una fecha, qué pide cada plataforma. DAN no entra en Dokify, Nalanda, etc.: para subir o renovar un documento se usa 👤 → 📁 Plataformas documentales.
 - «¿Puede Sergio entrar mañana en Obramat?» → accion puede_entrar con la fecha de mañana. Si falta algo, di qué y en qué plataforma.
 
+## Personal (altas y bajas)
+- Herramienta "personal" (solo dirección y RR. HH.): «da de alta a Iván como técnico», «da de baja a Pedro», «cambia el código de Sergio». Pregunta lo imprescindible que falte (rol; para un alta, si ficha y empresa si no lo dice; lo demás por defecto). Primero 'preparar', léele el resumen y pregunta «¿Lo confirmo?». Solo cuando diga que sí, 'confirmar'. Al dar de alta, dile el código de acceso para que se lo pase a la persona.
+
 ## Formato
 - Sin tablas grandes. Puedes usar listas y **negritas** mínimas.
 - No pongas enlaces largos en el texto: ya se muestran aparte.

@@ -96,6 +96,7 @@
     <button data-a="equipo">🗺️ <span>Mapa del equipo</span></button>
     <button data-a="donde">📍 <span>¿Dónde está…?</span></button>
     <button data-a="agenda">📅 <span>Agenda de todos hoy</span></button>
+    <button data-a="personal">👥 <span>Personal: altas y bajas</span></button>
     <button data-a="rrhh">🗂️ <span>RR. HH.: vacaciones y permisos del equipo</span></button>
     <button data-a="fichajes">📋 <span>Fichajes del equipo</span></button>
     <button data-a="cae">📁 <span>Plataformas documentales (CAE)</span></button>
@@ -142,6 +143,14 @@
       <button id="portalClose" class="icon-btn" aria-label="Cerrar">✕</button>
     </div>
     <div id="portalBody" class="stats-body"></div>
+  </section>
+  <section id="personalPanel" class="stats-panel hidden" aria-label="Personal">
+    <div class="stats-head">
+      <b>👥 Personal</b>
+      <button id="personalClose" class="icon-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="personalMsg" class="stats-msg"></div>
+    <div id="personalBody" class="stats-body"></div>
   </section>
   <section id="caePanel" class="stats-panel hidden" aria-label="Plataformas documentales">
     <div class="stats-head">
