@@ -113,9 +113,12 @@ export async function averiasPendientes(env) {
   // En curso: quién va a cada una (para que todos lo vean)
   let en_curso = [];
   if (e.en_curso) {
-    const cc = await t(env, `/lists/${e.en_curso.id}/cards`, { params: { fields: "name,desc,idList,shortUrl,labels" } }).catch(() => []);
+    const cc = await t(env, `/lists/${e.en_curso.id}/cards`, { params: { fields: "name,desc,idList,shortUrl,labels,idMembers", members: "true", member_fields: "fullName,username" } }).catch(() => []);
     const quien = env.DAN_KV ? await Promise.all(cc.map((c) => env.DAN_KV.get(`averia:tomada:${c.id}`).catch(() => null))) : [];
-    en_curso = cc.filter((c) => !esPlantilla(c)).map((c) => { const r = resumen(c, [e.en_curso]); return { ...r, tecnico: quien[cc.indexOf(c)] || r.tecnico }; });
+    // Si no la cogió nadie desde DAN, se usan los miembros asignados en Trello (TRELLO_MIEMBROS traduce usuario -> nombre)
+    const porUsuario = Object.fromEntries(lista(env.TRELLO_MIEMBROS, []).map((p) => p.split(/[:=]/).map((x) => x.trim())).map(([n, u]) => [String(u || "").toLowerCase(), n]));
+    const nombres = (c) => (c.members || []).map((m) => porUsuario[String(m.username || "").toLowerCase()] || String(m.fullName || m.username || "").split(" ")[0]).filter(Boolean).join(", ");
+    en_curso = cc.filter((c) => !esPlantilla(c)).map((c) => { const r = resumen(c, [e.en_curso]); return { ...r, tecnico: quien[cc.indexOf(c)] || r.tecnico || nombres(c) }; });
   }
   return { ok: true, tablero: e.tablero.nombre, averias, en_curso };
 }

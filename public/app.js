@@ -750,7 +750,7 @@ function pintarAverias(d) {
         : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +
     `<button class="btn agenda-btn av-nueva">➕ Dar de alta una avería</button>` +
     ((d.en_curso || []).filter((a) => !d.activa || a.id !== d.activa.id).length ? `<h4 class="av-h">🚗 En curso</h4>` + d.en_curso.filter((a) => !d.activa || a.id !== d.activa.id).map((a) =>
-      `<div class="averia curso"><div class="av-tit">👷 ${e(a.tecnico || "¿?")} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div><div class="av-acc"><button class="btn av-anular" data-id="${e(a.id)}">❌ Anular</button></div></div>`).join("") : "") +
+      `<div class="averia curso"><div class="av-tit">${a.tecnico ? "👷 " + e(a.tecnico) : "⚪ Sin asignar"} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div><div class="av-acc"><button class="btn av-anular" data-id="${e(a.id)}">❌ Anular</button></div></div>`).join("") : "") +
     (push && Notification.permission !== "granted" ? `<button class="btn agenda-btn av-push">🔔 Activar avisos de averías nuevas</button>` : "");
   const b = $("averiasBody");
   b.querySelectorAll(".av-voy").forEach((x) => (x.onclick = () => elegirMinutos(x, (min) => aceptar(x.closest(".averia").dataset.id, min))));
@@ -765,6 +765,7 @@ const LEAD_TIPO = { averia: "🔧 Avería", instalacion: "🚪 Instalación / pr
 const LEAD_EST = { nuevo: "🔴 Sin contestar", contactado: "📲 Contactado", visita: "📏 Visita", presupuestado: "💶 Presupuestado", ganado: "✅ Ganado", perdido: "❌ Perdido", en_trello: "🔧 En Trello (averías)" };
 function abrirLeads() { $("leadsTit").textContent = "📞 Avisos de Carolina"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…"; cargarLeads(); }
 $("btnCarolina").onclick = abrirLeads;
+$("leadsClose").onclick = () => $("leadsPanel").classList.add("hidden");
 async function badgeCarolina() {
   if (!store.token || $("btnCarolina").classList.contains("hidden")) return;
   try { const d = await api("/api/leads", {}); const n = d.resumen.sin_contestar; $("carolinaBadge").textContent = n > 9 ? "9+" : String(n); $("carolinaBadge").classList.toggle("hidden", !n); } catch {}
@@ -802,6 +803,28 @@ async function abrirStatsCarolina(periodo) {
       try { const r = await api("/api/leads/importar", {}); $("leadsMsg").textContent = r.ok ? `Leídos ${r.encontrados} avisos de Carolina, ${r.importados} nuevos añadidos.` : "⚠️ " + (r.motivo || "No se ha podido leer"); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; }
       abrirStatsCarolina();
     };
+  } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
+}
+
+async function cargarLeads() {
+  const e = escapeHtml;
+  try {
+    const d = await api("/api/leads", {});
+    const r = d.resumen;
+    $("leadsBody").innerHTML = `<div class="stat-line">Últimos 3 meses: <b>${r.total}</b> llamadas · ${r.instalaciones} presupuestos · ${r.averias} averías · ${r.otros} otros</div>
+      <div class="stat-line">Sin contestar <b>${r.sin_contestar}</b>${r.sin_contestar_24h ? ` (⏰ ${r.sin_contestar_24h} más de 24 h)` : ""} · visitas ${r.visitas} · presupuestados ${r.presupuestados} · ganados <b>${r.ganados}</b> · perdidos ${r.perdidos}</div>` +
+      (d.leads.length ? d.leads.map((l) => `<div class="averia lead ${l.estado === "nuevo" ? "urgente" : ""}" data-id="${e(l.id)}">
+        <div class="av-tit">${e(l.nombre)} <span class="prio ${l.urgente ? "urg" : ""}">${l.urgente ? "🚨 " : ""}${LEAD_TIPO[l.tipo] || l.tipo}</span>${l.en_trello ? ' <span class="prio">en Trello</span>' : ""}</div>
+        <div>${e(l.resumen || l.texto)}</div>
+        <div class="small">${new Date(l.creado).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${e(l.telefono || l.email || "sin contacto")} · ${LEAD_EST[l.estado] || l.estado}${l.horas_sin_contestar >= 24 ? ` · ⏰ ${l.horas_sin_contestar} h` : ""}</div>
+        <div class="av-acc">${l.whatsapp ? `<a class="btn whatsapp lead-wa" href="${e(l.whatsapp)}" target="_blank" rel="noopener">📲 WhatsApp</a>` : ""}${l.telefono ? `<a class="btn lead-tel" href="tel:${e(l.telefono)}">📞</a>` : ""}
+          <select class="lead-est">${Object.entries(LEAD_EST).filter(([k]) => k !== "en_trello" || l.estado === "en_trello").map(([k, v]) => `<option value="${k}" ${k === l.estado ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")
+        : `<div class="stat-line">Todavía no ha llegado ningún aviso de Carolina.</div>`);
+    const b = $("leadsBody");
+    const cambiar = async (id, estado) => { try { await api("/api/leads/estado", { id, estado }); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; } cargarLeads(); badgeCarolina(); };
+    b.querySelectorAll(".lead-est").forEach((s) => (s.onchange = () => cambiar(s.closest(".lead").dataset.id, s.value)));
+    // Al abrir el WhatsApp o llamar, queda como contactado (si estaba sin contestar)
+    b.querySelectorAll(".lead-wa, .lead-tel").forEach((a) => a.addEventListener("click", () => { const c = a.closest(".lead"); if (c.classList.contains("urgente")) setTimeout(() => cambiar(c.dataset.id, "contactado"), 300); }));
   } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
 }
 
@@ -901,6 +924,15 @@ async function renovarPush() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { cargarAverias(); if (store.conduccion && store.token) setTimeout(() => arrancarConduccion(true), 600); } });
 setInterval(() => { if (!document.hidden) cargarAverias(); }, 180000);
+
+// El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
+{
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
+  const obsP = new MutationObserver(mirar);
+  paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));
+  mirar();
+}
 
 // ---------------- Conversación ----------------
 const log = $("log");

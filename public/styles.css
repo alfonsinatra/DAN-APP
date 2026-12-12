@@ -289,3 +289,9 @@ body.conduccion .state-label { font-size: 9px; letter-spacing: .14em; white-spac
 .borrador-correo .bc-texto { white-space:normal; padding:6px 0; border-top:1px solid rgba(255,179,92,.3); }
 .car-kpi { cursor:pointer; color:inherit; font:inherit; } .car-kpi.on { border-color:#3fd2ff; box-shadow:0 0 12px rgba(63,210,255,.45); } .car-kpi.alerta b { color:#ff8a8a; }
 .car-lectura { margin-bottom:6px; line-height:1.5; } .car-lectura .mini { margin-left:4px; }
+
+/* El núcleo de DAN siempre visible: con un panel abierto se queda pequeño arriba y sigue reaccionando a la voz */
+body.con-panel .stage { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); --stage: 112px; z-index: 70; margin: 0; }
+body.con-panel .stage .state-label { display: none; }
+body.con-panel .stats-panel { padding-top: calc(124px + env(safe-area-inset-top)); }
+body.con-panel .sheet-box { max-height: calc(94dvh - 124px); }
