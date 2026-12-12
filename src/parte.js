@@ -275,6 +275,7 @@ ${drive.ok ? `<p>Guardado en Drive: <a href="${esc(drive.url)}">${esc(drive.url)
     else { console.error("Resend parte", r.status, await r.text().catch(() => "")); correo = `NO enviado: el servicio de correo respondió ${r.status}`; }
   }
   const registro = { numero, empresa: p.empresa, cliente: p.cliente, localidad: p.localidad, equipo: p.equipo, estado: p.estado, tipo: p.tipo_servicio,
+    direccion: p.direccion_servicio, averia: String(p.averia || "").slice(0, 300), trabajo: String(p.trabajo_realizado || "").slice(0, 300),
     tecnicos: p.tecnicos, horas_por_tecnico: p.horas_por_tecnico, horas_totales: p.horas_totales, enviado_por: tecnico,
     presupuesto: String(p.presupuesto || "").trim().toUpperCase(), coste_material: Number.isFinite(Number(p.coste_material)) && p.coste_material !== null && p.coste_material !== "" ? Number(p.coste_material) : null };
   return { status: 200, numero, correo, drive: drive.ok ? drive.url : null, pdf: pdfB64, registro };

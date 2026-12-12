@@ -4,7 +4,9 @@
  * y le deja leer la agenda (citas y su color, que indica el técnico).
  * IMPORTANTE: crea este script estando dentro de la cuenta doticsautomatismos@gmail.com
  * (o en una cuenta con la que esté compartido el calendario).
- * Crea (si no existen) la carpeta "DAN" con las subcarpetas "Partes de trabajo" y "Presupuestos".
+ * Crea (si no existen) la carpeta "DAN" con las subcarpetas "Partes de trabajo", "Presupuestos",
+ * "Manuales" (aquí se suben los PDF de FAAC, CLEMSA... para que DAN los consulte; se pueden hacer
+ * subcarpetas por marca) y "Copias de seguridad" (copia semanal de los datos de DAN).
  *
  * 1) Cambia la CLAVE de abajo por una palabra secreta inventada (la misma que pondrás en Cloudflare como DRIVE_TOKEN).
  * 2) Implementar > Nueva implementación > Tipo: Aplicación web
@@ -17,6 +19,9 @@
 const CLAVE = 'CAMBIA-ESTO-POR-TU-CLAVE-SECRETA';
 const CARPETA_RAIZ = 'DAN';
 const CARPETAS = { parte: 'Partes de trabajo', presupuesto: 'Presupuestos' };
+const CARPETA_MANUALES = 'Manuales';
+const CARPETA_COPIAS = 'Copias de seguridad';
+const COPIAS_A_GUARDAR = 12;
 // Calendarios que lee DAN
 const CALENDARIOS = ['doticsautomatismos@gmail.com'];
 
@@ -25,6 +30,9 @@ function doPost(e) {
     const d = JSON.parse(e.postData.contents);
     if (d.token !== CLAVE) return out({ ok: false, error: 'Clave incorrecta' });
     if (d.tipo === 'agenda') return out(agenda(d.desde, d.hasta));
+    if (d.tipo === 'manuales') return out(listarManuales());
+    if (d.tipo === 'manual') return out(leerManual(d.id));
+    if (d.tipo === 'backup') return out(guardarCopia(d.nombre, d.datos));
     const sub = CARPETAS[d.tipo];
     if (!sub) return out({ ok: false, error: 'Tipo desconocido' });
     const raiz = carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ);
@@ -65,6 +73,53 @@ function agenda(desde, hasta) {
   return { ok: true, citas: citas };
 }
 
+// Lista de PDF de la carpeta DAN/Manuales (y sus subcarpetas, un nivel)
+function listarManuales() {
+  const raiz = carpeta(carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ), CARPETA_MANUALES);
+  const lista = [];
+  const meter = function (dir, nombreCarpeta) {
+    const fs = dir.getFiles();
+    while (fs.hasNext()) {
+      const f = fs.next();
+      if (f.getMimeType() !== 'application/pdf') continue;
+      lista.push({ id: f.getId(), nombre: f.getName().replace(/\.pdf$/i, ''), carpeta: nombreCarpeta, mb: Math.round(f.getSize() / 104857.6) / 10 });
+    }
+  };
+  meter(raiz, '');
+  const subs = raiz.getFolders();
+  while (subs.hasNext()) { const s = subs.next(); meter(s, s.getName()); }
+  return { ok: true, manuales: lista };
+}
+
+// Devuelve un manual en base64, solo si está dentro de DAN/Manuales
+function leerManual(id) {
+  const raiz = carpeta(carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ), CARPETA_MANUALES);
+  const f = DriveApp.getFileById(id);
+  let dentro = false;
+  const padres = f.getParents();
+  while (padres.hasNext()) {
+    const p = padres.next();
+    if (p.getId() === raiz.getId()) dentro = true;
+    const abuelos = p.getParents();
+    while (abuelos.hasNext()) if (abuelos.next().getId() === raiz.getId()) dentro = true;
+  }
+  if (!dentro) return { ok: false, error: 'Ese archivo no está en la carpeta de manuales' };
+  if (f.getSize() > 7 * 1024 * 1024) return { ok: false, error: 'Manual demasiado grande (más de 7 MB)' };
+  return { ok: true, nombre: f.getName(), pdf: Utilities.base64Encode(f.getBlob().getBytes()) };
+}
+
+// Copia de seguridad semanal (JSON). Guarda las últimas COPIAS_A_GUARDAR y manda las viejas a la papelera.
+function guardarCopia(nombre, datosB64) {
+  const dir = carpeta(carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ), CARPETA_COPIAS);
+  const f = dir.createFile(Utilities.newBlob(Utilities.base64Decode(datosB64), 'application/json', String(nombre || 'DAN-copia.json')));
+  const todos = [];
+  const it = dir.getFiles();
+  while (it.hasNext()) todos.push(it.next());
+  todos.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
+  todos.slice(COPIAS_A_GUARDAR).forEach(function (x) { x.setTrashed(true); });
+  return { ok: true, url: f.getUrl() };
+}
+
 function carpeta(padre, nombre) {
   const it = padre.getFoldersByName(nombre);
   return it.hasNext() ? it.next() : padre.createFolder(nombre);
@@ -79,6 +134,9 @@ function probar() {
   const raiz = carpeta(DriveApp.getRootFolder(), CARPETA_RAIZ);
   carpeta(raiz, CARPETAS.parte);
   carpeta(raiz, CARPETAS.presupuesto);
+  carpeta(raiz, CARPETA_MANUALES);
+  carpeta(raiz, CARPETA_COPIAS);
+  Logger.log('Manuales en la biblioteca: ' + listarManuales().manuales.length);
   Logger.log('Carpetas listas: ' + raiz.getUrl());
   const hoy = Utilities.formatDate(new Date(), 'Europe/Madrid', 'yyyy-MM-dd');
   const man = Utilities.formatDate(new Date(Date.now() + 86400000), 'Europe/Madrid', 'yyyy-MM-dd');

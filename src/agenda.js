@@ -119,12 +119,22 @@ export async function consultarAgenda(env, input, user) {
   };
 }
 
+// Teléfono y dirección de la cita (de las citas de Trello/Placker: "TELÉFONO: ...", "DIRECCIÓN: ...", o el campo lugar)
+export function datosContacto(c) {
+  const d = String(c.descripcion || "");
+  const campo = (re) => (d.match(re)?.[1] || "").split("\n")[0].trim();
+  const tel = (campo(/TEL[EÉ]FONO[^:\n]*:?\s*([^\n]+)/i).match(/\+?\d[\d\s.-]{7,}\d/) || [""])[0].replace(/[\s.-]/g, "");
+  const dir = String(c.lugar || "").trim() || campo(/DIRECCI[OÓ]N[^:\n]*:?\s*([^\n]+)/i);
+  const cliente = campo(/CLIENTE[^:\n]*:?\s*([^\n]+)/i);
+  return { telefono: tel, direccion: dir.slice(0, 200), cliente: cliente.slice(0, 120) };
+}
+
 // ---------- Para la pantalla de inicio de la app ----------
 
 export async function agendaHoy(env, user) {
   const hoy = fechaMadrid(new Date());
   const ag = await leerAgenda(env, hoy, 1);
   if (!ag.ok) return { ok: false, motivo: ag.motivo };
-  const mias = citasDe(ag, user).map((c) => ({ titulo: c.titulo, cuando: c.todo_el_dia ? "" : c.inicio.slice(11) }));
+  const mias = citasDe(ag, user).map((c) => ({ titulo: c.titulo, cuando: c.todo_el_dia ? "" : c.inicio.slice(11), ...datosContacto(c) }));
   return { ok: true, fecha: hoy, citas: mias, sin_asignar: ag.citas.filter((c) => !c.tecnico).length };
 }

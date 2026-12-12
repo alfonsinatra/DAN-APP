@@ -9,7 +9,7 @@ keep_vars = true
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/e/*", "/r/*"]
 
 [vars]
 # Región de Azure Speech (cámbiala si creas el recurso en otra región)
@@ -50,6 +50,7 @@ binding = "DAN_KV"
 [observability]
 enabled = true
 
-# Resumen semanal al administrador: lunes 07:00 UTC (08:00 en invierno, 09:00 en verano, hora de Madrid)
+# Lunes 07:00 UTC: resumen semanal al administrador y copia de seguridad en Drive.
+# Cada día 06:00 UTC: aviso de presupuestos sin respuesta para reclamar.
 [triggers]
-crons = ["0 7 * * 1"]
+crons = ["0 7 * * 1", "0 6 * * *"]

@@ -4,6 +4,10 @@
 import { esAdmin } from "./recordatorios.js";
 import { eur } from "./presupuesto.js";
 import { resumen } from "./estadisticas.js";
+import { resumenEncuestas, encuestasRango } from "./encuesta.js";
+import { mantenimientosPendientes } from "./servicio.js";
+import { leerAgenda } from "./agenda.js";
+import { EMPRESAS } from "./empresas.js";
 
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -37,6 +41,7 @@ export async function registrarPresupuesto(env, r, tecnico, subcontrata) {
     cliente: r.cliente || "", titulo: r.titulo || "",
     base_c: aC(r.venta_base || r.base), coste_c: subcontrata ? aC(r.coste_subcontrata) : null,
     subcontrata: !!subcontrata, estado: "pendiente", estado_fecha: fecha,
+    email: String(r.email || "").trim(), telefono: String(r.telefono || "").trim(),
   };
   const key = `reg:pres:${mes(fecha)}`;
   const lista = await leerMes(env, "pres", mes(fecha));
@@ -70,7 +75,8 @@ export async function cambiarEstado(env, numero, estado) {
 
 const fmtPres = (p) => ({ numero: p.numero, fecha: p.fecha, empresa: p.empresa, cliente: p.cliente, titulo: p.titulo, tecnico: p.tecnico,
   importe: eur(p.base_c) + " €", ...(p.subcontrata ? { subcontrata: true, margen: eur(p.base_c - (p.coste_c || 0)) + " €" } : {}),
-  estado: p.estado, dias_desde: diasEntre(p.fecha, hoyMadrid()) });
+  estado: p.estado, dias_desde: diasEntre(p.fecha, hoyMadrid()),
+  ...(p.email ? { email: p.email } : {}), ...(p.telefono ? { telefono: p.telefono } : {}), ...(p.reclamado ? { reclamado: p.reclamado } : {}) });
 
 export async function embudo(env, desde, hasta) {
   const lista = await leerRango(env, "pres", desde, hasta);
@@ -162,13 +168,14 @@ export const TOOL_EMPRESA = {
     "SOLO para el administrador. Consulta los presupuestos y partes de trabajo que se han hecho con DAN, y cambia el estado de un presupuesto. " +
     "Úsala para preguntas como '¿cuánto hemos presupuestado a Serveo este año?', '¿qué presupuestos siguen pendientes?', '¿cuántas horas ha hecho Vasyl este mes?', " +
     "'el presupuesto DAN-DOT-0005 lo han aceptado', '¿qué margen real hemos sacado en la obra de Serveo?' (margen_obras) " +
-    "o 'el parte DAN-PT-DOT-0003 es del presupuesto DAN-DOT-0005 y llevó 120 € de material' (vincular_parte, con numero = presupuesto). Los importes son sin IVA.",
+    "o 'el parte DAN-PT-DOT-0003 es del presupuesto DAN-DOT-0005 y llevó 120 € de material' (vincular_parte, con numero = presupuesto). " +
+    "encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. Los importes son sin IVA.",
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: ["accion", "desde", "hasta", "texto", "numero", "estado", "parte", "coste_material"],
     properties: {
-      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte"] },
+      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte", "encuestas", "reclamar"] },
       desde: { type: "string", description: "AAAA-MM-DD. Por defecto el 1 de enero del año actual." },
       hasta: { type: "string", description: "AAAA-MM-DD. Por defecto hoy." },
       texto: { type: "string", description: "Filtro opcional: cliente, técnico, empresa (DOTICS/NANS), estado o palabra del título. Vacío = todo." },
@@ -190,6 +197,8 @@ export async function datosEmpresa(env, input, user) {
   const casa = (o) => !f || norm(Object.values(o).join(" ")).includes(f);
   if (input?.accion === "cambiar_estado") return cambiarEstado(env, input.numero, norm(input.estado));
   if (input?.accion === "vincular_parte") return vincularParte(env, input.parte, input.numero, input.coste_material);
+  if (input?.accion === "encuestas") return { resultado: await resumenEncuestas(env, 6) };
+  if (input?.accion === "reclamar") return reclamarUno(env, input.numero);
   if (input?.accion === "margen_obras") {
     const r = await margenObras(env, desde, hasta, input?.texto);
     return { resultado: { ...r, obras: r.obras.map(({ venta_c, margen_c, ...o }) => o), nota: "Coste real = horas de los partes vinculados x coste por hora + material + subcontrata." } };
@@ -226,6 +235,14 @@ export async function avisosAdmin(env) {
   }
   const viejos = lista.filter((p) => p.estado === "pendiente" && diasEntre(p.fecha, hoy) > 7);
   if (viejos.length) avisos.push({ tipo: "pendientes", texto: `${viejos.length} presupuesto${viejos.length > 1 ? "s" : ""} sin respuesta hace más de 7 días (${eur(viejos.reduce((n, p) => n + p.base_c, 0))} €)` });
+  const enc = (await encuestasRango(env, 1).catch(() => [])).filter((e) => e.nota <= Number(env.ENCUESTA_AVISO || 3) && diasEntre(e.fecha, hoy) <= 3);
+  for (const e of enc) avisos.push({ tipo: "encuesta", texto: `Encuesta baja: ${e.cliente} puso ${e.nota}/5 a ${e.tecnico} (${e.numero})` });
+  const mant = await mantenimientosPendientes(env, 30).catch(() => []);
+  const vencidos = mant.filter((f) => f.mantenimiento_vencido).length;
+  if (mant.length) avisos.push({ tipo: "mantenimientos", texto: `${mant.length} mantenimiento${mant.length > 1 ? "s" : ""} por hacer este mes según las fichas${vencidos ? ` (${vencidos} ya vencido${vencidos > 1 ? "s" : ""})` : ""}` });
+  const ag = await leerAgenda(env, hoy, 7).catch(() => null);
+  const mSin = ag?.ok ? ag.citas.filter((c) => /^\s*\(M\)/i.test(c.titulo || "") && !c.tecnico) : [];
+  if (mSin.length) avisos.push({ tipo: "mantenimientos", texto: `${mSin.length} mantenimiento${mSin.length > 1 ? "s" : ""} (M) en los próximos 7 días sin técnico asignado` });
   const st = await env.DAN_KV.get(`stats:${hoy}`, "json").catch(() => null);
   if (st?.errores >= 3) avisos.push({ tipo: "errores", texto: `Hoy ha habido ${st.errores} errores en la app` });
   return avisos;
@@ -268,4 +285,74 @@ ${horas.por_tecnico.length ? `<table border="1" cellspacing="0" style="border-co
     body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Resumen semanal · ${hoy}`, html }),
   });
   return { ok: r.ok };
+}
+
+// ---------- Reclamar presupuestos sin respuesta ----------
+// Nunca se escribe al cliente automáticamente: DAN prepara el texto y avisa al administrador,
+// que lo envía él (botón Reclamar del panel, que abre el correo o WhatsApp ya escrito).
+
+export function textoReclamar(p) {
+  const E = EMPRESAS[p.empresa] || EMPRESAS.DOTICS;
+  return `Buenos días. Le escribimos de ${E.nombreComercial} en relación con el presupuesto ${p.numero}${p.titulo ? ` (${p.titulo})` : ""} que le enviamos el ${p.fecha.split("-").reverse().join("/")}. ` +
+    `¿Ha podido revisarlo? Quedamos a su disposición para cualquier duda o ajuste. Un saludo.`;
+}
+
+async function buscarPres(env, numero) {
+  const n = String(numero || "").trim().toUpperCase();
+  const m = await env.DAN_KV.get(`reg:presidx:${n}`);
+  if (!m) return null;
+  const lista = await leerMes(env, "pres", m);
+  const p = lista.find((x) => x.numero === n);
+  return p ? { p, lista, m } : null;
+}
+
+export async function marcarReclamado(env, numero) {
+  const r = await buscarPres(env, numero);
+  if (!r) return { error: `No encuentro el presupuesto ${numero}.` };
+  r.p.reclamado = hoyMadrid();
+  await env.DAN_KV.put(`reg:pres:${r.m}`, JSON.stringify(r.lista), { expirationTtl: TTL });
+  return { resultado: { numero: r.p.numero, reclamado: r.p.reclamado } };
+}
+
+async function reclamarUno(env, numero) {
+  const r = await buscarPres(env, numero);
+  if (!r) return { error: `No encuentro el presupuesto ${numero}.` };
+  await marcarReclamado(env, numero);
+  return { resultado: { numero: r.p.numero, cliente: r.p.cliente, email: r.p.email || "", telefono: r.p.telefono || "", texto: textoReclamar(r.p),
+    nota: "Marcado como reclamado. El texto lo envía el administrador (en el panel 💶 el botón Reclamar lo abre ya escrito). DAN no escribe al cliente." } };
+}
+
+// Cron diario: aviso al administrador de los pendientes de más de RECLAMAR_DIAS días (repite cada 7 días como mucho)
+export async function avisoReclamar(env) {
+  const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!env.DAN_KV || !env.RESEND_API_KEY || !to.length) return { ok: false };
+  const hoy = hoyMadrid();
+  const dias = Number(env.RECLAMAR_DIAS) || 10;
+  const desde = new Date(Date.now() - 120 * 86400000).toLocaleDateString("sv-SE", { timeZone: TZ });
+  const out = [];
+  for (const m of mesesEntre(desde, hoy)) {
+    const lista = await leerMes(env, "pres", m);
+    let cambio = false;
+    for (const p of lista) {
+      if (p.estado !== "pendiente" || diasEntre(p.fecha, hoy) < dias) continue;
+      const ultimo = p.reclamado || p.aviso_reclamar;
+      if (ultimo && diasEntre(ultimo, hoy) < 7) continue;
+      p.aviso_reclamar = hoy; cambio = true; out.push(p);
+    }
+    if (cambio) await env.DAN_KV.put(`reg:pres:${m}`, JSON.stringify(lista), { expirationTtl: TTL });
+  }
+  if (!out.length) return { ok: true, n: 0 };
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const filas = out.map((p) => {
+    const t = textoReclamar(p);
+    const mail = p.email ? `<a href="mailto:${esc(p.email)}?subject=${encodeURIComponent("Presupuesto " + p.numero)}&body=${encodeURIComponent(t)}">Escribir correo</a>` : "";
+    return `<li><b>${esc(p.numero)}</b> · ${esc(p.cliente)} · ${esc(eur(p.base_c))} € · hace ${diasEntre(p.fecha, hoy)} días ${mail}</li>`;
+  }).join("");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] ${out.length} presupuesto${out.length > 1 ? "s" : ""} para reclamar`,
+      html: `<div style="font-family:Arial;font-size:14px"><p>Presupuestos sin respuesta desde hace más de ${dias} días:</p><ul>${filas}</ul><p>En la app (👑 → Presupuestos y margen) el botón <b>Reclamar</b> abre el mensaje ya escrito. Cuando te contesten, márcalo como aceptado o rechazado.</p></div>` }),
+  });
+  return { ok: r.ok, n: out.length };
 }

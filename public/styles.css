@@ -207,3 +207,21 @@ body.reading .state-label { white-space: nowrap; overflow: hidden; text-overflow
 .ceo-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 10px; border: none; border-radius: 10px;
   background: transparent; color: #e8f6ff; font-size: 15px; text-align: left; }
 .ceo-menu button:active, .ceo-menu button:hover { background: rgba(92, 200, 255, .12); }
+
+/* Agenda: acciones por cita (voy de camino, cómo llegar), ruta y material */
+.agenda-item.cita { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cita-acc { display: flex; gap: 6px; flex-shrink: 0; }
+.mini { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 32px; padding: 0 8px; border-radius: 8px;
+  border: 1px solid rgba(92, 200, 255, .45); background: rgba(92, 200, 255, .08); color: inherit; font-size: 15px; text-decoration: none; cursor: pointer; }
+.camino-sel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0 8px; font-size: 13px; color: #9fd9ff; }
+.camino-sel .mini { font-size: 13px; }
+.agenda-botones { display: flex; gap: 6px; }
+.agenda-botones .agenda-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; padding: 0 6px; }
+/* Encuesta al cliente tras el parte */
+.enc-row { margin: 6px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.enc-tel { flex: 1; min-width: 140px; height: 36px; border-radius: 8px; border: 1px solid rgba(92, 200, 255, .45); background: rgba(0, 0, 0, .3); color: inherit; padding: 0 10px; font-size: 16px; }
+.enc-btn[disabled] { opacity: .4; }
+/* Reclamar presupuesto */
+.reclamar { margin-top: 4px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255, 154, 60, .5); background: rgba(255, 154, 60, .1); color: #ffd2a8; font-size: 13px; cursor: pointer; }
+.reclamar[disabled] { opacity: .5; }
+a.agenda-btn, a.agenda-btn:visited { color: inherit; white-space: nowrap; }

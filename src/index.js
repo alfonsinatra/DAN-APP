@@ -12,6 +12,11 @@ import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHec
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
 import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras } from "./ceo.js";
+import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "./servicio.js";
+import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
+import { TOOL_MANUAL, manualesTool } from "./manuales.js";
+import { copiaSeguridad } from "./backup.js";
+import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -22,13 +27,24 @@ const TOKEN_DAYS = 30;
 
 export default {
   // Cron de Cloudflare (wrangler.toml [triggers]): resumen semanal al administrador cada lunes
+  // Lunes: resumen semanal + copia de seguridad en Drive. Cada día: aviso de presupuestos para reclamar.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
+    if (event.cron === "0 7 * * 1") {
+      ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
+      ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
+    } else {
+      ctx.waitUntil(avisoReclamar(env).catch((e) => console.error("Reclamar", e?.message)));
+    }
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // Verificación de la app Android (pantalla completa sin barra del navegador)
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
+    // Encuesta de satisfacción (pública, para el cliente) y enlace corto a las reseñas de Google
+    const mEnc = url.pathname.match(/^\/e\/([a-f0-9]{12})\/?$/);
+    if (mEnc) return paginaEncuesta(request, env, ctx, mEnc[1]);
+    const mRes = url.pathname.match(/^\/r\/(dotics|nans)\/?$/i);
+    if (mRes) return redirigirResena(env, mRes[1]);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     try {
       if (url.pathname === "/api/login" && request.method === "POST") return await login(request, env);
@@ -46,11 +62,14 @@ export default {
           const desde = new Date(Date.now() - (Math.min(365, parseInt(b.dias, 10) || 90) - 1) * 86400000).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
           const [e, m] = await Promise.all([embudo(env, desde, hoy), margenObras(env, desde, hoy)]);
           const real = new Map(m.obras.filter((o) => o.partes.length || o.subcontrata).map((o) => [o.numero, o]));
-          e.lista = e.lista.map((p) => (real.has(p.numero) ? { ...p, real: real.get(p.numero) } : p));
+          e.lista = e.lista.map((p) => ({ ...(real.has(p.numero) ? { ...p, real: real.get(p.numero) } : p), ...(p.estado === "pendiente" ? { texto_reclamar: textoReclamar(p) } : {}) }));
           e.coste_hora = m.coste_hora;
           return json(e);
         }
         if (url.pathname === "/api/ceo/resumen-semanal") return json(await resumenSemanal(env));
+        if (url.pathname === "/api/ceo/reclamado") return json(await marcarReclamado(env, b.numero));
+        if (url.pathname === "/api/ceo/encuestas") return json(await resumenEncuestas(env, 6));
+        if (url.pathname === "/api/ceo/copia") return json(await copiaSeguridad(env));
         return json({ error: "Ruta no encontrada" }, 404);
       }
       if (url.pathname === "/api/stats" || url.pathname === "/api/stats-email") {
@@ -84,7 +103,10 @@ export default {
         if (out.status === 200) {
           const emp = /-NAN-/.test(out.numero || "") ? "NANS" : "DOTICS";
           registrar(env, ctx, user, { partes: { [emp]: 1 }, usuarios: { [user]: { partes: 1 } } });
+          const fecha = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
           ctx?.waitUntil?.(registrarParte(env, out.registro).catch((e) => console.error("Registro parte", e?.message)));
+          ctx?.waitUntil?.(fichaDesdeParte(env, { ...out.registro, fecha }).catch((e) => console.error("Ficha", e?.message)));
+          out.encuesta = await crearEncuesta(env, url.origin, { numero: out.numero, empresa: out.registro.empresa, cliente: out.registro.cliente, tecnico: user }).catch(() => null);
           delete out.registro;
         }
         return json(out.status === 200 ? out : { error: out.error }, out.status);
@@ -230,6 +252,8 @@ async function chat(request, env, user, ctx) {
         TOOL_AGENDA,
         TOOL_RECORDATORIOS,
         TOOL_LOCALIZAR,
+        TOOL_HISTORIAL,
+        TOOL_MANUAL,
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
       ],
       betas: ["server-side-fallback-2026-07-01"],
@@ -274,7 +298,10 @@ async function chat(request, env, user, ctx) {
         if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
         else {
           parte = out.parte;
-          results.push({ type: "tool_result", tool_use_id: block.id, content: "Parte preparado. La app ya está mostrando al técnico la pantalla para hacer las fotos (mínimo 2) y recoger la firma del cliente. Díselo en una frase corta." });
+          const previos = await averiaRepetida(env, out.parte).catch(() => []);
+          const aviso = previos.length ? ` AVISO AVERÍA REPETIDA: en esta dirección/cliente ya hubo ${previos.length} parte(s) en los últimos 90 días: ` +
+            previos.map((p) => `${p.numero} hace ${p.hace_dias} días (${p.equipo}: ${p.averia || p.tipo})`).join("; ") + ". Díselo al técnico en una frase para que lo tenga en cuenta." : "";
+          results.push({ type: "tool_result", tool_use_id: block.id, content: "Parte preparado. La app ya está mostrando al técnico la pantalla para hacer las fotos (mínimo 2) y recoger la firma del cliente. Díselo en una frase corta." + aviso });
         }
         continue;
       }
@@ -286,6 +313,19 @@ async function chat(request, env, user, ctx) {
         results.push(out.error
           ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
           : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_HISTORIAL.name) {
+        const out = await historialTool(env, block.input, user).catch((e) => ({ error: "Error al leer el historial: " + e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+          : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_MANUAL.name) {
+        const out = await manualesTool(env, block.input).catch((e) => ({ error: "Error al leer los manuales: " + e?.message }));
+        if (out.manual) uso.herramientas.manual_abierto = (uso.herramientas.manual_abierto || 0) + 1;
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+          : { type: "tool_result", tool_use_id: block.id, content: out.contenido });
         continue;
       }
       if (block.name === TOOL_LOCALIZAR.name || block.name === TOOL_MIS_CONSULTAS.name) {
@@ -313,7 +353,7 @@ async function chat(request, env, user, ctx) {
           const empresa = out.resultado.empresa;
           const aC = (s) => Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0;
           if (block.name === TOOL_SUBCONTRATA.name) registrarUso(uso, { subcontratas: { n: 1, coste_c: aC(out.resultado.coste_subcontrata), venta_c: aC(out.resultado.venta_base) } });
-          ctx?.waitUntil?.(registrarPresupuesto(env, { ...out.resultado, cliente: block.input?.cliente?.nombre, titulo: block.input?.titulo }, user, block.name === TOOL_SUBCONTRATA.name).catch((e) => console.error("Registro presupuesto", e?.message)));
+          ctx?.waitUntil?.(registrarPresupuesto(env, { ...out.resultado, cliente: block.input?.cliente?.nombre, titulo: block.input?.titulo, email: block.input?.cliente?.email, telefono: block.input?.cliente?.telefono }, user, block.name === TOOL_SUBCONTRATA.name).catch((e) => console.error("Registro presupuesto", e?.message)));
           registrarUso(uso, { presupuestos: { [empresa]: { n: 1, base_c: aC(out.resultado.venta_base || out.resultado.base) } }, usuarios: { [user]: { presupuestos: 1 } } });
           results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         }

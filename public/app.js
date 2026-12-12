@@ -380,6 +380,8 @@ const CEO_PREGUNTAS = {
   margen: "¿Qué margen real llevamos en cada obra?",
   pendientes: "¿Qué presupuestos siguen pendientes de respuesta y desde cuándo?",
   recordatorios: "¿Qué recordatorios pendientes tienen todos los técnicos?",
+  encuestas: "¿Qué tal nos puntúan los clientes en las encuestas? Media, por técnico y las notas bajas.",
+  mantenimientos: "¿Qué mantenimientos tocan este mes o están vencidos según las fichas de instalación?",
 };
 $("btnStats").onclick = (ev) => { ev.stopPropagation(); $("ceoMenu").classList.toggle("hidden"); };
 document.addEventListener("click", (ev) => { if (!ev.target.closest("#ceoMenu")) $("ceoMenu").classList.add("hidden"); });
@@ -399,6 +401,14 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
     try {
       const r = await api("/api/ceo/resumen-semanal", {});
       addMessage("assistant", r.ok ? "📧 Resumen semanal enviado a tu correo." : "⚠️ No se ha podido enviar el resumen (revisa el correo de Resend en Cloudflare).", { error: !r.ok });
+    } catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+    return;
+  }
+  if (a === "copia") {
+    addMessage("assistant", "💾 Haciendo copia de seguridad en Drive…");
+    try {
+      const r = await api("/api/ceo/copia", {});
+      addMessage("assistant", r.ok ? `💾 Copia guardada en Drive (DAN → Copias de seguridad), ${r.claves} registros.` : `⚠️ No se ha podido guardar la copia: ${r.error || r.motivo || "revisa el script de Google"}.`, { error: !r.ok });
     } catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
     return;
   }
@@ -430,7 +440,8 @@ async function cargarPresupuestos(btn) {
       (r.pendientes_mas_de_7_dias.length ? `<h4>⚠️ Sin respuesta hace más de 7 días</h4>` + r.pendientes_mas_de_7_dias.map((p) => `<div class="stat-line">${e(p.numero)} · ${e(p.cliente)} · <b>${e(p.importe)}</b> · ${p.dias_desde} días</div>`).join("") : "") +
       `<h4>Todos</h4>` + (r.lista.length ? r.lista.map((p) => `<div class="pres-row" data-n="${e(p.numero)}">
         <div><b>${e(p.numero)}</b> · ${e(p.cliente || "-")}<br><span class="small">${e(p.fecha)} · ${e(p.tecnico)} · ${e(p.importe)}${p.subcontrata && !p.real ? " · margen " + e(p.margen) : ""}</span>
-        ${p.real ? `<br><span class="real ${p.real.margen_c < 0 ? "neg" : ""}">Real: coste ${e(p.real.coste_real)} · margen <b>${e(p.real.margen_real)}</b> (${e(p.real.margen_pct)})${p.real.horas ? ` · ${p.real.horas} h` : ""}${p.real.aviso ? ` · ⚠️ ${e(p.real.aviso)}` : ""}</span>` : ""}</div>
+        ${p.real ? `<br><span class="real ${p.real.margen_c < 0 ? "neg" : ""}">Real: coste ${e(p.real.coste_real)} · margen <b>${e(p.real.margen_real)}</b> (${e(p.real.margen_pct)})${p.real.horas ? ` · ${p.real.horas} h` : ""}${p.real.aviso ? ` · ⚠️ ${e(p.real.aviso)}` : ""}</span>` : ""}
+        ${p.texto_reclamar ? `<br><button class="reclamar" data-t="${e(p.texto_reclamar)}" data-mail="${e(p.email || "")}" data-tel="${e(p.telefono || "")}">📨 Reclamar</button>${p.reclamado ? ` <span class="small">reclamado ${e(p.reclamado)}</span>` : ""}` : ""}</div>
         <div class="pres-est">${["pendiente", "aceptado", "rechazado"].map((s) => `<button class="est ${s} ${p.estado === s ? "on" : ""}" data-e="${s}" title="${s}">${s === "aceptado" ? "✓" : s === "rechazado" ? "✕" : "…"}</button>`).join("")}</div></div>`).join("")
         : `<div class="stat-line">Aún no hay presupuestos hechos con DAN.</div>`) +
       `<div class="stat-line small">Marca cada presupuesto como aceptado (✓), rechazado (✕) o pendiente (…). También puedes decírselo a DAN de palabra. Margen real = venta − (horas de los partes vinculados × ${e(r.coste_hora || "")} + material + subcontrata).</div>`;
@@ -439,6 +450,14 @@ async function cargarPresupuestos(btn) {
       const out = await api("/api/ceo/estado", { numero: row.dataset.n, estado: b.dataset.e }).catch((err) => ({ error: err.message }));
       if (out.error) { $("statsMsg").textContent = "⚠️ " + out.error; return; }
       row.querySelectorAll(".est").forEach((x) => x.classList.toggle("on", x === b));
+    }));
+    // Reclamar: abre el correo o WhatsApp ya escrito (lo envía el administrador), o copia el texto
+    $("statsBody").querySelectorAll(".reclamar").forEach((b) => (b.onclick = async () => {
+      const n = b.closest(".pres-row").dataset.n, t = b.dataset.t, tel = telWhatsApp(b.dataset.tel);
+      if (b.dataset.mail) location.href = `mailto:${b.dataset.mail}?subject=${encodeURIComponent("Presupuesto " + n)}&body=${encodeURIComponent(t)}`;
+      else if (tel) window.open(`https://wa.me/${tel}?text=${encodeURIComponent(t)}`, "_blank");
+      else { try { await navigator.clipboard.writeText(t); $("statsMsg").textContent = "Texto copiado: no hay correo ni teléfono del cliente, pégalo donde quieras."; } catch { $("statsMsg").textContent = t; } }
+      api("/api/ceo/reclamado", { numero: n }).then(() => { b.insertAdjacentHTML("afterend", ` <span class="small">reclamado hoy</span>`); b.disabled = true; }).catch(() => {});
     }));
   } catch (err) { $("statsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
 }
@@ -717,13 +736,53 @@ async function mostrarAgendaHoy() {
     const box = document.createElement("div");
     box.className = "agenda-hoy";
     const n = d.citas.length;
+    const e = escapeHtml;
+    const conDir = d.citas.filter((c) => c.direccion);
     box.innerHTML = `<div class="agenda-tit">📅 ${n ? `Hoy tienes ${n} trabajo${n > 1 ? "s" : ""}` : "Hoy no tienes trabajos asignados"}</div>` +
-      d.citas.map((c) => `<div class="agenda-item">${c.cuando ? `<b>${escapeHtml(c.cuando)}</b> ` : ""}${escapeHtml(c.titulo)}</div>`).join("") +
+      d.citas.map((c, i) => `<div class="agenda-item cita" data-i="${i}"><span>${c.cuando ? `<b>${e(c.cuando)}</b> ` : ""}${e(c.titulo)}</span><span class="cita-acc">` +
+        (c.telefono ? `<button class="mini camino" title="Avisar al cliente: voy de camino">🚗</button>` : "") +
+        (c.direccion ? `<a class="mini" href="${e(mapsIr(c.direccion))}" target="_blank" rel="noopener" title="Cómo llegar">📍</a>` : "") + `</span></div>`).join("") +
       (d.sin_asignar ? `<div class="agenda-nota">${d.sin_asignar} cita${d.sin_asignar > 1 ? "s" : ""} sin técnico asignado</div>` : "") +
-      `<button class="btn agenda-btn">Ver detalles</button>`;
-    box.querySelector("button").onclick = () => send(n ? "¿Qué tengo hoy? Dame direcciones y qué hay que hacer." : "¿Qué hay hoy en la agenda de todos?");
+      `<div class="agenda-botones"><button class="btn agenda-btn" data-b="ver">Ver detalles</button>` +
+      (n ? `<button class="btn agenda-btn" data-b="material">🧰 Material</button>` : "") +
+      (conDir.length ? `<a class="btn agenda-btn" href="${e(mapsRuta(conDir.map((c) => c.direccion)))}" target="_blank" rel="noopener">🗺️ Ruta</a>` : "") + `</div>`;
+    box.querySelector('[data-b="ver"]').onclick = () => send(n ? "¿Qué tengo hoy? Dame direcciones y qué hay que hacer." : "¿Qué hay hoy en la agenda de todos?");
+    const mat = box.querySelector('[data-b="material"]');
+    if (mat) mat.onclick = () => send("¿Qué material debería llevar hoy según mis trabajos de la agenda?");
+    box.querySelectorAll(".camino").forEach((b) => (b.onclick = () => vozDeCamino(d.citas[+b.closest(".cita").dataset.i], b)));
     empty.after(box);
   } catch { /* sin agenda: no se muestra nada */ }
+}
+
+// Google Maps: cómo llegar a una dirección, y ruta del día con todas las paradas (desde donde estés)
+function mapsIr(dir) { return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dir)}&travelmode=driving`; }
+function mapsRuta(dirs) {
+  const l = dirs.slice(0, 10);
+  const dest = l.pop();
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}${l.length ? `&waypoints=${encodeURIComponent(l.join("|"))}` : ""}&travelmode=driving`;
+}
+// Teléfono -> formato wa.me (34 + móvil español si no lleva prefijo)
+function telWhatsApp(t) {
+  let d = String(t || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (/^[6789]\d{8}$/.test(d)) d = "34" + d;
+  return /^\d{10,15}$/.test(d) ? d : "";
+}
+// "Voy de camino": elige minutos y abre WhatsApp con el mensaje ya escrito (lo envía el técnico desde su móvil)
+function vozDeCamino(c, btn) {
+  const tel = telWhatsApp(c.telefono);
+  if (!tel) return;
+  const item = btn.closest(".cita");
+  let sel = item.nextElementSibling;
+  if (sel && sel.classList.contains("camino-sel")) { sel.remove(); return; }
+  sel = document.createElement("div");
+  sel.className = "camino-sel";
+  sel.innerHTML = `<span>¿En cuánto llegas?</span>` + [15, 30, 45, 60].map((m) => `<button class="mini" data-m="${m}">${m} min</button>`).join("");
+  sel.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    const txt = `Hola, soy ${store.name} de DOTICS Automatismos. Voy de camino${c.direccion ? " a " + c.direccion : ""}, llegaré en unos ${b.dataset.m} minutos. Un saludo.`;
+    window.open(`https://wa.me/${tel}?text=${encodeURIComponent(txt)}`, "_blank");
+    sel.remove();
+  }));
+  item.after(sel);
 }
 
 // Avisos para el administrador (presupuestos grandes, pendientes sin respuesta, errores)
@@ -1275,29 +1334,101 @@ $("btnParteEnviar").onclick = async () => {
   btn.disabled = true; btn.textContent = "Enviando…";
   $("parteError").textContent = "";
   setMode("thinking");
+  const body = {
+    parte: parteActual,
+    fotos: parteFotos.map((f) => f.data),
+    firma: { png: firmaPNG(), nombre: $("firmaNombre").value.trim() },
+  };
   try {
-    const data = await api("/api/parte", {
-      parte: parteActual,
-      fotos: parteFotos.map((f) => f.data),
-      firma: { png: firmaPNG(), nombre: $("firmaNombre").value.trim() },
-    });
+    const data = await api("/api/parte", body);
     $("partePanel").classList.add("hidden");
-    const ok = /^Enviado/.test(data.correo || "");
-    const txt = `Parte ${data.numero} terminado. ${ok ? "Lo he enviado a la oficina." : "Ojo: " + data.correo}`;
-    history.push({ role: "assistant", content: txt });
-    store.history = history;
-    const div = addMessage("assistant", txt);
-    div.insertBefore(budgetCard({ numero: data.numero, empresa: parteActual.empresa, total: `${parteFotos.length} fotos · firmado`, correo: data.correo, pdf: data.pdf, tipo: "Parte", driveUrl: data.drive }), div.querySelector(".replay"));
-    setMode("idle");
-    speak(txt);
+    parteEnviado(data, body.parte, body.fotos.length);
   } catch (e) {
-    $("parteError").textContent = e.message;
+    if (e instanceof TypeError || !navigator.onLine) {
+      // Sin cobertura: se guarda en el móvil y se envía solo al volver la conexión
+      try {
+        await colaGuardar(body);
+        $("partePanel").classList.add("hidden");
+        const txt = "📶 Sin cobertura. El parte, las fotos y la firma se han guardado en el móvil y se enviarán solos cuando vuelva la conexión. No cierres sesión.";
+        history.push({ role: "assistant", content: txt }); store.history = history;
+        addMessage("assistant", txt);
+      } catch { $("parteError").textContent = "Sin conexión y no se ha podido guardar en el móvil. Prueba de nuevo con cobertura."; }
+    } else $("parteError").textContent = e.message;
     setMode("idle");
   } finally {
     btn.textContent = "Enviar parte";
     updateEnviar();
   }
 };
+
+function parteEnviado(data, parte, nFotos, diferido = false) {
+  const ok = /^Enviado/.test(data.correo || "");
+  const txt = `${diferido ? "📶 Ya hay cobertura: " : ""}Parte ${data.numero} terminado. ${ok ? "Lo he enviado a la oficina." : "Ojo: " + data.correo}`;
+  history.push({ role: "assistant", content: txt });
+  store.history = history;
+  const div = addMessage("assistant", txt);
+  div.insertBefore(budgetCard({ numero: data.numero, empresa: parte.empresa, total: `${nFotos} fotos · firmado`, correo: data.correo, pdf: data.pdf, tipo: "Parte", driveUrl: data.drive }), div.querySelector(".replay"));
+  if (data.encuesta) div.insertBefore(encuestaCard(data.encuesta, parte.telefono), div.querySelector(".replay"));
+  setMode("idle");
+  if (!diferido) speak(txt + (data.encuesta ? " Mándale al cliente la encuesta por WhatsApp." : ""));
+}
+
+// Encuesta de satisfacción: el técnico la manda por WhatsApp desde su móvil
+function encuestaCard(enc, telefono) {
+  const c = document.createElement("div");
+  c.className = "budget encuesta";
+  c.innerHTML = `<div class="b-title">⭐ Encuesta al cliente</div>
+    <div class="enc-row">Móvil del cliente: <input class="enc-tel" type="tel" inputmode="tel" placeholder="600 000 000" value="${escapeHtml(telefono || "")}"></div>
+    <button class="replay enc-btn">📲 Enviar por WhatsApp</button>`;
+  const inp = c.querySelector(".enc-tel"), b = c.querySelector(".enc-btn");
+  const upd = () => { b.disabled = !telWhatsApp(inp.value); };
+  inp.oninput = upd; upd();
+  b.onclick = () => {
+    window.open(`https://wa.me/${telWhatsApp(inp.value)}?text=${encodeURIComponent(enc.texto)}`, "_blank");
+    b.textContent = "✓ Abierto en WhatsApp";
+  };
+  return c;
+}
+
+// ---------- Cola de partes sin cobertura (IndexedDB) ----------
+function colaDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("dan-cola", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("partes", { keyPath: "id", autoIncrement: true });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function colaOp(modo, fn) {
+  const db = await colaDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction("partes", modo);
+    const out = fn(tx.objectStore("partes"));
+    tx.oncomplete = () => res(out?.result);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+const colaGuardar = (body) => colaOp("readwrite", (st) => st.add({ body, ts: Date.now() }));
+let colaEnviando = false;
+async function colaEnviar() {
+  if (colaEnviando || !store.token || !navigator.onLine || !("indexedDB" in window)) return;
+  colaEnviando = true;
+  try {
+    const lista = await colaOp("readonly", (st) => st.getAll());
+    for (const item of lista || []) {
+      try {
+        const data = await api("/api/parte", item.body);
+        await colaOp("readwrite", (st) => st.delete(item.id));
+        parteEnviado(data, item.body.parte, item.body.fotos.length, true);
+      } catch (e) {
+        if (e instanceof TypeError) break; // sigue sin conexión
+        await colaOp("readwrite", (st) => st.delete(item.id));
+        addMessage("assistant", `⚠️ Un parte guardado sin cobertura no se ha podido enviar: ${e.message}`, { error: true });
+      }
+    }
+  } catch { /* sin IndexedDB */ } finally { colaEnviando = false; }
+}
+window.addEventListener("online", () => colaEnviar());
 
 // ---------------- Cabecera ----------------
 function paintVoice() { $("btnVoice").textContent = store.voice ? "🔊" : "🔇"; $("btnVoice").classList.toggle("off", !store.voice); }
@@ -1337,6 +1468,7 @@ async function start() {
     if (r.status === 401) return logout();
     const s = await r.json();
     azureVoice = !!s.voz;
+    colaEnviar();
     $("btnStats").classList.toggle("hidden", !s.admin);
   } catch {}
 }
