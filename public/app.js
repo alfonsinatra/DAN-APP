@@ -404,6 +404,15 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
     } catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
     return;
   }
+  if (a === "trello") {
+    try {
+      const r = await api("/api/averias/config", {});
+      addMessage("assistant", r.ok
+        ? `🔧 Trello conectado. Tablero: "${r.tablero.nombre}".\nAverías pendientes se leen de: ${r.pendientes.map((l) => `"${l.nombre}"`).join(", ")}.\nAl pulsar Voy de camino pasan a: ${r.en_curso ? `"${r.en_curso.nombre}"` : "(no hay lista de en curso: se quedan donde están, con comentario)"}.\nAl enviar el parte finalizado pasan a: ${r.hechas ? `"${r.hechas.nombre}"` : "(no hay lista de hechas)"}.\nTodas las listas: ${r.todas.join(" · ")}`
+        : "⚠️ " + (r.motivo || "Trello no disponible"), { error: !r.ok });
+    } catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+    return;
+  }
   if (a === "copia") {
     addMessage("assistant", "💾 Haciendo copia de seguridad en Drive…");
     try {
