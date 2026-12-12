@@ -1,6 +1,6 @@
 // Service worker de DAN: guarda la app para que abra rápido. Las consultas (/api) siempre van a internet.
-const CACHE = "dan-v50";
-const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/core.webp", "/fondo.webp", "/manifest.webmanifest", "/icons/icon-192.png"];
+const CACHE = "dan-v51";
+const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/core.webp", "/fondo.webp", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

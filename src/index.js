@@ -25,6 +25,7 @@ import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
 import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
+import { IDIOMAS, idiomaDe, instruccionIdioma } from "./idioma.js";
 import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
@@ -76,13 +77,14 @@ export default {
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
       if (url.pathname === "/api/status") {
         const pref = env.DAN_KV ? await env.DAN_KV.get(`pref:${user.toLowerCase()}`, "json").catch(() => null) : null;
-        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), barra: pref?.barra || null });
+        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), barra: pref?.barra || null, idioma: IDIOMAS[pref?.idioma] ? pref.idioma : "es" });
       }
       // Preferencias de la persona (su barra de accesos), guardadas en su perfil para todos sus dispositivos
       if (url.pathname === "/api/prefs") {
         if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
         const b = await request.json().catch(() => ({}));
         const k = `pref:${user.toLowerCase()}`; const pref = (await env.DAN_KV.get(k, "json")) || {};
+        if ("idioma" in b) { pref.idioma = IDIOMAS[b.idioma] ? b.idioma : "es"; await env.DAN_KV.put(k, JSON.stringify(pref)); }
         if ("barra" in b) {
           pref.barra = Array.isArray(b.barra) ? [...new Set(b.barra.map((x) => String(x).replace(/[^\w]/g, "").slice(0, 20)).filter(Boolean))].slice(0, 12) : null;
           await env.DAN_KV.put(k, JSON.stringify(pref));
@@ -266,7 +268,7 @@ export default {
       if (url.pathname === "/api/tts" && request.method === "POST") return await tts(request, env, user, ctx);
       if (url.pathname === "/api/stt" && request.method === "POST") {
         registrar(env, ctx, user, { dictados: 1, usuarios: { [user]: { dictados: 1 } } });
-        return await stt(request, env);
+        return await stt(request, env, await idiomaDe(env, user));
       }
       if (url.pathname === "/api/ubicacion" && request.method === "POST") {
         const out = await recibirUbicacion(request, env, user);
@@ -404,8 +406,9 @@ async function chat(request, env, user, ctx) {
   const activa = await averiaActiva(env, user).catch(() => null);
   const simple = !img && history.length === 1 && typeof last.content === "string" && SIMPLE.test(last.content);
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const idiomaU = await idiomaDe(env, user);
   const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha y hora de hoy: ${new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} (Madrid).` +
-    (activa ? `\n\nAvería en curso de este técnico (aceptada desde Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, descripcion: activa.descripcion })}. Si pide hacer el parte, usa estos datos (cliente, dirección, teléfono, avería) y pregunta solo lo que falte.` : "");
+    (activa ? `\n\nAvería en curso de este técnico (aceptada desde Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, descripcion: activa.descripcion })}. Si pide hacer el parte, usa estos datos (cliente, dirección, teléfono, avería) y pregunta solo lo que falte.` : "") + instruccionIdioma(idiomaU);
 
   let params;
   if (simple) {
@@ -652,16 +655,16 @@ function friendlyError(err) {
 // Frases que Whisper a veces "inventa" con silencio o ruido
 const ALUCINACIONES = [/amara\.org/i, /subt[ií]tulos/i, /^gracias por ver/i, /suscr[ií]bete/i, /^\W*$/];
 
-async function stt(request, env) {
+async function stt(request, env, idioma = "es") {
   if (!env.AI) return json({ error: "Dictado no disponible" }, 501);
   const { audio } = await request.json().catch(() => ({}));
   if (typeof audio !== "string" || audio.length < 1000 || audio.length > 4_000_000) return json({ error: "Audio no válido" }, 400);
   const out = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
     audio,
-    language: "es",
+    language: IDIOMAS[idioma]?.whisper || "es",
     vad_filter: true,
     condition_on_previous_text: false,
-    initial_prompt: "Técnico de puertas automáticas hablando con DAN: FAAC, CLEMSA, cuadro de maniobra, fotocélulas, cremallera, presupuesto, parte de trabajo, DOTICS, NANS.",
+    initial_prompt: idioma === "es" ? "Técnico de puertas automáticas hablando con DAN: FAAC, CLEMSA, cuadro de maniobra, fotocélulas, cremallera, presupuesto, parte de trabajo, DOTICS, NANS." : "DAN, FAAC, CLEMSA, DOTICS, NANS.",
   });
   let text = String(out?.text || "").trim();
   if (ALUCINACIONES.some((r) => r.test(text))) text = "";
@@ -677,8 +680,9 @@ async function tts(request, env, user, ctx) {
   if (!clean) return json({ error: "Texto vacío" }, 400);
   registrar(env, ctx, null, { voz_caracteres: clean.length });
   const esc = clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const voice = env.DAN_VOICE || "es-MX-JorgeNeural";
-  const ssml = `<speak version="1.0" xml:lang="es-ES" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${voice}"><prosody pitch="${env.DAN_PITCH || "-8Hz"}">${esc}</prosody></voice></speak>`;
+  const idioma = await idiomaDe(env, user);
+  const voice = idioma === "es" ? (env.DAN_VOICE || "es-MX-JorgeNeural") : IDIOMAS[idioma].voz;
+  const ssml = `<speak version="1.0" xml:lang="${IDIOMAS[idioma].xml}" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${voice}"><prosody pitch="${env.DAN_PITCH || "-8Hz"}">${esc}</prosody></voice></speak>`;
   const region = env.AZURE_SPEECH_REGION || "westeurope";
   const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
     method: "POST",

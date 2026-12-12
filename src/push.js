@@ -1,3 +1,4 @@
+import { idiomaDe, traducirAviso } from "./idioma.js";
 // Notificaciones push (Web Push estándar, gratis): llegan al móvil aunque DAN esté cerrada.
 // Android (app y Chrome) y iPhone (con DAN instalada en la pantalla de inicio, iOS 16.4 o más).
 // Las claves VAPID se crean solas la primera vez y se guardan en DAN_KV.
@@ -77,14 +78,17 @@ export async function enviarPush(env, destinatarios, datos) {
   const nombres = destinatarios === "todos"
     ? String(env.TECNICOS || "").split(/[,;\n]+/).map((p) => p.trim().split(/[:=\s]+/)[0]).filter(Boolean)
     : destinatarios;
-  let enviados = 0;
+  let enviados = 0; const traducidos = {};
   for (const n of nombres) {
     const key = `push:sub:${norm(n)}`;
     const subs = (await env.DAN_KV.get(key, "json").catch(() => null)) || [];
     if (!subs.length) continue;
     const vivas = [];
+    // Aviso en el idioma de la persona (una traducción por idioma y aviso)
+    const idioma = await idiomaDe(env, n);
+    const d = idioma === "es" ? datos : (traducidos[idioma] ||= await traducirAviso(env, idioma, datos));
     for (const s of subs) {
-      const st = await enviarUno(env, s, datos).catch(() => 0);
+      const st = await enviarUno(env, s, d).catch(() => 0);
       if (st === 404 || st === 410) continue; // suscripción caducada
       vivas.push(s);
       if (st >= 200 && st < 300) enviados++;

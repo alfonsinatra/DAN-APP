@@ -410,3 +410,5 @@ body.perfil-oficina #btnAverias, body.perfil-oficina #btnConduccion { display: n
 .plant-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .plant-h span { font-size: 13px; opacity: .85; text-align: right; }
 .plant-c, .plant-acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mas-idioma { display: flex; align-items: center; gap: 10px; width: 100%; margin: 6px 0; padding: 12px 14px; font-size: 16px; justify-content: flex-start; }
+.mas-idioma .ico { font-size: 22px; }

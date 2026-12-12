@@ -843,7 +843,7 @@ async function speak(text) {
 function speakBrowser(text) {
   if (!("speechSynthesis" in window)) { onSpeechDone(); return; }
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = "es-ES";
+  u.lang = window.DAN_I18N?.voz || "es-ES";
   u.pitch = 0.7;
   u.rate = 1.0;
   const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("es"));
@@ -1814,7 +1814,9 @@ function abrirMas() {
   const enBarra = new Set(barraActual());
   $("masTit").textContent = "Más";
   $("masBody").innerHTML = `<div class="mas-grid">${accesosDisponibles().filter((a) => !enBarra.has(a.id)).map((a) => `<button class="btn mas-item" data-id="${a.id}"><span class="ico">${a.ico}</span><span>${escF(a.txt)}</span></button>`).join("")}</div>
+    <div class="av-acc"><button class="btn" id="masIdioma">🌐 Idioma</button></div>
     <button class="btn primary fich-grande" id="masPers">⚙️ Personalizar mi barra</button>`;
+  $("masIdioma").onclick = elegirIdioma;
   $("masBody").querySelectorAll(".mas-item").forEach((b) => (b.onclick = () => { $("masPanel").classList.add("hidden"); usarAcceso(b.dataset.id); }));
   $("masPers").onclick = personalizarBarra;
   $("masPanel").classList.remove("hidden");
@@ -1826,6 +1828,15 @@ function usarAcceso(id) {
 }
 $("masClose").onclick = () => $("masPanel").classList.add("hidden");
 $("masPanel").onclick = (ev) => { if (ev.target.id === "masPanel") $("masPanel").classList.add("hidden"); };
+function elegirIdioma() {
+  const I = window.DAN_I18N;
+  $("masTit").textContent = "🌐 Idioma";
+  $("masBody").innerHTML = `<div class="small mas-ayuda">DAN te hablará y te entenderá en tu idioma. Lo que se envía a clientes y a la oficina sigue en español.</div>` +
+    Object.entries(I.IDIOMAS).map(([k, v]) => `<button class="btn mas-idioma ${k === I.idioma ? "primary" : ""}" data-i="${k}"><span class="ico">${v.bandera}</span> ${escF(v.nombre)}</button>`).join("") + `<div id="masMsg" class="small"></div>`;
+  $("masBody").querySelectorAll(".mas-idioma").forEach((b) => (b.onclick = async () => {
+    try { await api("/api/prefs", { idioma: b.dataset.i }); I.poner(b.dataset.i, true); } catch (e) { $("masMsg").textContent = "⚠️ " + e.message; }
+  }));
+}
 function personalizarBarra() {
   let sel = barraActual().slice();
   const pintar = () => {
@@ -2409,7 +2420,7 @@ async function openMic(auto) {
   finalText = ""; interimText = "";
   const r = new SR();
   rec = r;
-  r.lang = "es-ES";
+  r.lang = window.DAN_I18N?.voz || "es-ES";
   r.interimResults = true;
   r.continuous = false;
   r.maxAlternatives = 1;
@@ -2674,7 +2685,7 @@ $("btnLogout").onclick = () => logout();
 
 // ---------------- Acceso ----------------
 function logout() {
-  store.token = null; barraUsuario = null; localStorage.removeItem("dan_barra");
+  store.token = null; barraUsuario = null; localStorage.removeItem("dan_barra"); localStorage.removeItem("dan_idioma");
   stopSpeaking();
   $("btnStats").classList.add("hidden");
   $("btnAverias").classList.add("hidden");
@@ -2722,6 +2733,7 @@ async function start() {
     fichRol.dueno = !!s.admin && !s.ficha; // el dueño no es empleado: sin portal, supervisa desde 👑
     $("btnPortal").classList.toggle("hidden", fichRol.dueno);
     perfilRol = { admin: !!s.admin, carolina: !!s.carolina };
+    if (s.idioma && window.DAN_I18N && s.idioma !== window.DAN_I18N.idioma) window.DAN_I18N.poner(s.idioma, false);
     if ("barra" in s) { barraUsuario = s.barra; localStorage.setItem("dan_barra", JSON.stringify(s.barra)); }
     actualizarVolver(); pintarBarra();
     refrescarPortal();
