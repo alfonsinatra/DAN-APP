@@ -213,13 +213,14 @@ export const TOOL_AVERIAS = {
     "Averías pendientes del tablero de Trello. listar: las averías sin asignar (léelas cortas: dónde y qué pasa, y pregunta si va a ir a alguna). " +
     "aceptar: cuando el técnico diga que va a una, se la asigna a él en Trello (con el id de listar). Después pregúntale si quiere avisar al cliente de que va de camino: " +
     "la app le muestra un botón de WhatsApp con el mensaje ya escrito. en_curso: la avería que tiene asignada ahora. soltar: si se equivocó y no va. " +
+    "avisar_cliente: cuando, tras aceptar, el técnico diga que SÍ quiere avisar al cliente; prepara el WhatsApp de 'voy de camino' (en modo conducción se abre solo). " +
     "crear: da de alta una avería nueva en Trello (en pendientes) con cliente, teléfono, dirección y descripción, y avisa al momento a todos los técnicos. Solo después de confirmar el resumen.",
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: ["accion"],
     properties: {
-      accion: { type: "string", enum: ["listar", "aceptar", "en_curso", "soltar", "crear"] },
+      accion: { type: "string", enum: ["listar", "aceptar", "en_curso", "soltar", "crear", "avisar_cliente"] },
       cliente: { type: "string", description: "crear: cliente o nombre (obligatorio)" },
       telefono: { type: "string", description: "crear: teléfono de contacto, vacío si no se sabe" },
       direccion: { type: "string", description: "crear: dirección completa con población (obligatorio)" },
@@ -239,6 +240,12 @@ export async function averiasTool(env, input, user) {
   if (acc === "soltar") return { resultado: await soltarAveria(env, user) };
   if (acc === "aceptar") return aceptarAveria(env, input.id, user, input.minutos);
   if (acc === "crear") return crearAveria(env, input, user);
+  if (acc === "avisar_cliente") {
+    const a = await averiaActiva(env, user);
+    if (!a) return { error: "No tienes ninguna avería asignada." };
+    if (!a.telefono) return { error: "La avería no tiene teléfono del cliente: no se puede avisar por WhatsApp." };
+    return { resultado: { ...a, minutos: input.minutos || null, aviso: "WhatsApp preparado: el técnico solo tiene que pulsar enviar." } };
+  }
   const p = await averiasPendientes(env);
   if (!p.ok) return { error: p.motivo };
   return { resultado: { n: p.averias.length, averias: p.averias.slice(0, 15).map(({ url, etiquetas, tomada_por, ...a }) => a) } };

@@ -243,3 +243,23 @@ a.agenda-btn, a.agenda-btn:visited { color: inherit; white-space: nowrap; }
 .averia.urgente { border-left: 3px solid #ff4d4d; padding-left: 8px; }
 .av-h { margin: 14px 0 2px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #9fd9ff; }
 .averia.curso .av-tit { color: #9fd9ff; }
+
+/* Modo conducción: núcleo arriba, texto grande y botones enormes */
+.cond-panel { display: none; }
+body.conduccion .cond-panel { display: flex; flex-direction: column; gap: 12px; padding: 4px 14px 14px; flex: 1; min-height: 0; }
+body.conduccion #log, body.conduccion footer.bottom { display: none !important; }
+body.conduccion .stage, body.conduccion.reading .stage { --stage: min(46vw, 22vh, 240px); }
+body.conduccion .state-label { font-size: 9px; letter-spacing: .14em; white-space: nowrap; }
+#btnConduccion.on { background: rgba(255, 154, 60, .25); border-color: rgba(255, 154, 60, .8); box-shadow: 0 0 12px rgba(255, 154, 60, .5); }
+.cond-tit { text-align: center; font-size: 12px; letter-spacing: .14em; color: #ffd2a8; }
+.cond-texto { text-align: center; font-size: 20px; line-height: 1.35; color: #e8f6ff; min-height: 56px; max-height: 26vh; overflow-y: auto; }
+.cond-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: 22px; border: 2px solid rgba(92, 200, 255, .6);
+  background: rgba(10, 40, 70, .85); color: #e8f6ff; font-size: 40px; cursor: pointer; min-height: 96px; box-shadow: 0 0 18px rgba(92, 200, 255, .25); }
+.cond-btn span { font-size: 18px; font-weight: 700; letter-spacing: .06em; }
+.cond-btn.hablar { flex: 1; min-height: 170px; font-size: 64px; border-color: rgba(255, 154, 60, .8); background: rgba(60, 30, 10, .6); box-shadow: 0 0 26px rgba(255, 154, 60, .35); }
+.cond-btn.hablar.on { border-color: #7dffb5; box-shadow: 0 0 34px rgba(125, 255, 181, .6); background: rgba(10, 60, 40, .7); }
+.cond-btn.pulso { animation: condPulso 1.2s ease-in-out infinite; }
+@keyframes condPulso { 50% { transform: scale(1.03); box-shadow: 0 0 44px rgba(255, 154, 60, .8); } }
+.cond-fila { display: flex; gap: 12px; }
+.cond-fila .cond-btn { flex: 1; }
+.cond-salir { background: none; border: 1px solid rgba(255, 255, 255, .25); color: #9fb7cc; border-radius: 12px; min-height: 44px; font-size: 14px; }

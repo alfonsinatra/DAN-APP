@@ -31,6 +31,7 @@
     <div class="top-actions">
       <button id="btnAverias" class="icon-btn hidden" title="Averías pendientes" aria-label="Averías pendientes">🔧<span id="averiasBadge" class="badge hidden"></span></button>
       <button id="btnStats" class="icon-btn hidden" title="Funciones de CEO" aria-label="Funciones de CEO" aria-haspopup="menu">👑</button>
+      <button id="btnConduccion" class="icon-btn" title="Modo conducción (manos libres)" aria-label="Modo conducción">🚐</button>
       <button id="btnVoice" class="icon-btn" title="Voz activada" aria-label="Voz">🔊</button>
       <button id="btnNew" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">✚</button>
       <button id="btnLogout" class="icon-btn" title="Salir" aria-label="Salir">⏻</button>
@@ -52,6 +53,16 @@
     </section>
 
     <section id="log" class="log" aria-live="polite"></section>
+    <section id="conduccion" class="cond-panel" aria-label="Modo conducción">
+      <div class="cond-tit">🚐 MODO CONDUCCIÓN · MANOS LIBRES</div>
+      <div id="condTexto" class="cond-texto">Di lo que necesites. Por ejemplo: «¿Qué averías hay pendientes?»</div>
+      <button id="condHablar" class="cond-btn hablar">🎙️<span>HABLAR</span></button>
+      <div class="cond-fila">
+        <button id="condAverias" class="cond-btn">🔧<span>AVERÍAS</span></button>
+        <button id="condAgenda" class="cond-btn">📅<span>MI DÍA</span></button>
+      </div>
+      <button id="condSalir" class="cond-salir">Salir del modo conducción</button>
+    </section>
   </main>
 
   <footer class="bottom">

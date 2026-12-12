@@ -7,6 +7,8 @@ const store = {
   set token(v) { v ? localStorage.setItem("dan_token", v) : localStorage.removeItem("dan_token"); },
   get name() { return localStorage.getItem("dan_name") || ""; },
   set name(v) { localStorage.setItem("dan_name", v || ""); },
+  get conduccion() { return localStorage.getItem("dan_conduccion") === "on"; },
+  set conduccion(v) { localStorage.setItem("dan_conduccion", v ? "on" : "off"); },
   get voice() { return localStorage.getItem("dan_voice") !== "off"; },
   set voice(v) { localStorage.setItem("dan_voice", v ? "on" : "off"); },
   get history() { try { return JSON.parse(localStorage.getItem("dan_history") || "[]"); } catch { return []; } },
@@ -37,6 +39,8 @@ function setMode(m) {
   if (sb) sb.classList.toggle("hidden", m !== "speaking");
   stage.className = "stage " + m;
   stateLabel.textContent = LABELS[m];
+  const ch = document.getElementById("condHablar");
+  if (ch) { ch.classList.toggle("on", m === "listening"); ch.querySelector("span").textContent = m === "listening" ? "ESCUCHANDO… (toca para parar)" : m === "thinking" ? "PENSANDO…" : m === "speaking" ? "HABLANDO… (toca para callar)" : "HABLAR"; }
 }
 
 function animate(now) {
@@ -582,8 +586,10 @@ function stopSpeaking() {
 
 // Modo conversación (partes): cuando DAN termina de hablar, se vuelve a abrir el micrófono solo
 let conversa = false;
+let pendienteWhatsApp = null; // en modo conducción, WhatsApp se abre solo cuando DAN termina de hablar
 function onSpeechDone() {
-  if (conversa && !busy && !listening && $("partePanel").classList.contains("hidden")) setTimeout(() => startListening(true), 250);
+  if (store.conduccion && pendienteWhatsApp) { const u = pendienteWhatsApp; pendienteWhatsApp = null; location.href = u; return; }
+  if ((conversa || store.conduccion) && !busy && !listening && $("partePanel").classList.contains("hidden")) setTimeout(() => startListening(true), 250);
 }
 
 async function speak(text) {
@@ -690,6 +696,9 @@ function avisoNuevas(nuevas) {
   box.querySelector("button").onclick = () => { box.remove(); abrirAverias(); };
   if (empty) empty.after(box); else log.appendChild(box);
   log.scrollTop = log.scrollHeight;
+  // Las urgentes (y en modo conducción, todas) se dicen en voz alta
+  const leer = nuevas.filter((a) => a.urgente || store.conduccion);
+  if (leer.length && store.voice && mode === "idle") speak(leer.map((a) => `${a.urgente ? "Atención, avería urgente" : "Nueva avería"} en ${a.direccion || a.cliente || a.titulo}.`).join(" ") + (store.conduccion ? " ¿Vas a ir?" : ""));
 }
 function abrirAverias() { releaseMic(); $("averiasPanel").classList.remove("hidden"); $("averiasBody").innerHTML = "Cargando…"; $("averiasMsg").textContent = ""; cargarAverias(true); }
 $("btnAverias").onclick = abrirAverias;
@@ -768,7 +777,7 @@ async function renovarPush() {
     if (sub) await api("/api/push/alta", { sub: sub.toJSON() });
   } catch {}
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) cargarAverias(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { cargarAverias(); if (store.conduccion && store.token) setTimeout(() => arrancarConduccion(true), 600); } });
 setInterval(() => { if (!document.hidden) cargarAverias(); }, 180000);
 
 // ---------------- Conversación ----------------
@@ -978,7 +987,11 @@ async function send(text) {
     history.push({ role: "assistant", content: data.text, sources: data.sources || [], presupuestos: prs.map(({ pdf, ...r }) => r) });
     store.history = history;
     const divR = addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
-    for (const ac of data.acciones || []) if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
+    for (const ac of data.acciones || []) {
+      if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
+      if (ac.whatsapp && ac.abrir && store.conduccion) pendienteWhatsApp = ac.whatsapp;
+    }
+    if (store.conduccion) $("condTexto").textContent = plainForSpeech(data.text).slice(0, 400);
     if ((data.acciones || []).length) cargarAverias();
     setMode("idle");
     if (data.parte) { conversa = false; openParte(data.parte); }
@@ -1607,6 +1620,7 @@ async function start() {
     cargarAverias(new URLSearchParams(location.search).has("averias"));
     if (new URLSearchParams(location.search).has("averias")) { $("averiasPanel").classList.remove("hidden"); window.history.replaceState(null, "", "/"); }
     renovarPush();
+    if (store.conduccion) arrancarConduccion(true);
     $("btnStats").classList.toggle("hidden", !s.admin);
   } catch {}
 }
@@ -1614,3 +1628,33 @@ async function start() {
 if (store.token) start(); else logout();
 if ("speechSynthesis" in window) speechSynthesis.getVoices();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+// ---------------- Modo conducción (manos libres) ----------------
+// Se activa con el botón 🚐 y se queda guardado: la próxima vez que se abra DAN (por ejemplo con
+// "Ok Google, abre DAN") arranca ya en este modo, dice "Te escucho" y abre el micrófono solo.
+// Después de cada respuesta el micrófono se vuelve a abrir; si nadie habla en 8 segundos, se cierra.
+// Si el móvil no deja abrir audio/micrófono sin un toque (iPhone), el botón HABLAR ocupa media pantalla.
+function pintarConduccion() {
+  document.body.classList.toggle("conduccion", store.conduccion);
+  $("btnConduccion").classList.toggle("on", store.conduccion);
+}
+async function arrancarConduccion(auto) {
+  pintarConduccion();
+  if (!store.conduccion) return;
+  if (!store.voice) { store.voice = true; paintVoice(); }
+  $("condTexto").textContent = "Te escucho. Di por ejemplo: «¿Qué averías hay pendientes?»";
+  let arrancado = false;
+  const marca = setTimeout(() => { if (!arrancado && mode === "idle") { $("condHablar").classList.add("pulso"); $("condTexto").textContent = "Toca HABLAR para empezar. A partir de ahí, todo por voz."; } }, 3500);
+  const obs = new MutationObserver(() => { if (/speaking|listening/.test(stage.className)) { arrancado = true; clearTimeout(marca); $("condHablar").classList.remove("pulso"); obs.disconnect(); } });
+  obs.observe(stage, { attributes: true, attributeFilter: ["class"] });
+  speak("Modo conducción. Te escucho.");
+}
+$("btnConduccion").onclick = () => { store.conduccion = !store.conduccion; if (store.conduccion) arrancarConduccion(false); else { releaseMic(); pintarConduccion(); } };
+$("condSalir").onclick = () => { store.conduccion = false; releaseMic(); pintarConduccion(); };
+$("condHablar").onclick = () => {
+  $("condHablar").classList.remove("pulso");
+  if (mode === "speaking") { stopSpeaking(); startListening(true); return; }
+  startListening(false);
+};
+$("condAverias").onclick = () => send("¿Qué averías hay pendientes?");
+$("condAgenda").onclick = () => send("¿Qué tengo hoy?");

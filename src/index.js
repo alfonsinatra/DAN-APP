@@ -362,6 +362,10 @@ async function chat(request, env, user, ctx) {
           out.resultado.nota = `Aviso enviado a ${r.enviados} móvil(es) con los avisos activados. Los demás la verán al abrir DAN.`;
           acciones.push({ tipo: "averia_creada", titulo: a.titulo });
         }
+        if (!out.error && block.input?.accion === "avisar_cliente") {
+          const tel = telWhatsApp(out.resultado.telefono);
+          if (tel) acciones.push({ tipo: "whatsapp", abrir: true, whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` });
+        }
         if (!out.error && block.input?.accion === "aceptar") {
           const tel = telWhatsApp(out.resultado.telefono);
           acciones.push({ tipo: "averia", titulo: out.resultado.titulo, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` : "" });
