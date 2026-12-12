@@ -680,7 +680,7 @@ async function cargarAverias(abrir = false) {
     }
   } catch { /* sin Trello */ }
 }
-function tituloAveria(a) { return "🆕 NUEVA AVERÍA EN " + String(a.direccion || a.cliente || a.titulo).toUpperCase(); }
+function tituloAveria(a) { return (a.urgente ? "🚨 AVERÍA URGENTE EN " : "🆕 NUEVA AVERÍA EN ") + String(a.direccion || a.cliente || a.titulo).toUpperCase(); }
 function avisoNuevas(nuevas) {
   const empty = log.querySelector(".empty");
   const box = document.createElement("div");
@@ -702,7 +702,7 @@ function pintarAverias(d) {
     (d.activa ? `<div class="averia activa"><div class="av-tit">🚗 En curso: ${e(d.activa.titulo)}</div><div class="small">${e(d.activa.direccion || "")}</div>
       <div class="av-acc"><button class="btn av-parte">📋 Hacer el parte</button><button class="btn av-soltar">Ya no voy</button></div></div>` : "") +
     (!d.ok ? `<div class="stat-line">⚠️ ${e(d.motivo || "Trello no disponible")}</div>` :
-      (d.averias.length ? d.averias.map((a) => `<div class="averia" data-id="${e(a.id)}"><div class="av-tit">${e(a.direccion || a.cliente || a.titulo)}</div>
+      (d.averias.length ? d.averias.map((a) => `<div class="averia ${a.urgente ? "urgente" : ""}" data-id="${e(a.id)}"><div class="av-tit">${a.urgente ? '<span class="prio urg">🚨 URGENTE</span> ' : '<span class="prio">🟢 NORMAL</span> '}${e(a.direccion || a.cliente || a.titulo)}</div>
         <div>${e(a.descripcion || a.titulo)}</div><div class="small">${e(a.cliente || "")}${a.cliente ? " · " : ""}${haceCuanto(a.creada)}${a.telefono ? " · 📞 " + e(a.telefono) : ""}</div>
         <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}</div></div>`).join("")
         : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +

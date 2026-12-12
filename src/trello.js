@@ -32,10 +32,12 @@ async function t(env, path, { method = "GET", params = {} } = {}) {
 const contiene = (nombre, claves) => claves.some((c) => norm(nombre).includes(norm(c)));
 const lista = (v, def) => (v ? String(v).split(",").map((s) => s.trim()).filter(Boolean) : def);
 
+// Si cambian las variables, se vuelve a leer la estructura
+const claveEstructura = (env) => "trello:estructura:" + [env.TRELLO_TABLERO, env.TRELLO_LISTAS_PENDIENTES, env.TRELLO_LISTA_EN_CURSO, env.TRELLO_LISTA_HECHAS].map((x) => x || "").join("|").slice(0, 300);
 // Tablero y listas (se guarda 1 hora)
 export async function estructura(env, forzar = false) {
   if (!forzar && env.DAN_KV) {
-    const c = await env.DAN_KV.get("trello:estructura", "json").catch(() => null);
+    const c = await env.DAN_KV.get(claveEstructura(env), "json").catch(() => null);
     if (c) return c;
   }
   const tableros = await t(env, "/members/me/boards", { params: { fields: "name,closed", filter: "open" } });
@@ -53,7 +55,7 @@ export async function estructura(env, forzar = false) {
   const out = { ok: true, tablero: { id: tab.id, nombre: tab.name }, pendientes: pendientes.map((l) => ({ id: l.id, nombre: l.name })),
     en_curso: curso ? { id: curso.id, nombre: curso.name } : null, hechas: hechas ? { id: hechas.id, nombre: hechas.name } : null,
     todas: listas.map((l) => l.name) };
-  if (env.DAN_KV) await env.DAN_KV.put("trello:estructura", JSON.stringify(out), { expirationTtl: 3600 }).catch(() => {});
+  if (env.DAN_KV) await env.DAN_KV.put(claveEstructura(env), JSON.stringify(out), { expirationTtl: 3600 }).catch(() => {});
   return out;
 }
 
@@ -68,6 +70,7 @@ function resumen(card, listas) {
     descripcion: (/^-\s/.test(descr) ? "" : descr).slice(0, 300) || desc.replace(/\s+/g, " ").slice(0, 200),
     creada: creada(card.id), url: card.shortUrl, lista: listas.find((l) => l.id === card.idList)?.nombre || "",
     etiquetas: (card.labels || []).map((l) => l.name).filter(Boolean),
+    urgente: /URGENTE/i.test(card.name || "") || (card.labels || []).some((l) => /URGENTE/i.test(l.name || "")),
   };
 }
 
@@ -157,7 +160,7 @@ function enHorario(env) {
   return ahora >= +m[1] * 60 + +m[2] && ahora < +m[3] * 60 + +m[4];
 }
 
-export const tituloAviso = (a) => `🆕 NUEVA AVERÍA EN ${(a.direccion || a.cliente || a.titulo).toUpperCase().slice(0, 80)}`;
+export const tituloAviso = (a) => `${a.urgente ? "🚨 AVERÍA URGENTE EN" : "🆕 NUEVA AVERÍA EN"} ${(a.direccion || a.cliente || a.titulo).toUpperCase().slice(0, 80)}`;
 
 // ---------- Herramienta para DAN (por voz) ----------
 
@@ -209,13 +212,24 @@ export async function crearAveria(env, d, user) {
   if (!e.ok) return { error: e.motivo };
   const lista = e.pendientes[0];
   const cl = String(d.cliente).trim(), dir = String(d.direccion).trim();
-  const name = `${d.urgente ? "🚨 URGENTE · " : ""}AVERÍA: ${cl.toUpperCase()}. ${dir.toUpperCase()}`.slice(0, 200);
+  const name = `${d.urgente ? "🚨 URGENTE · " : "🟢 "}AVERÍA: ${cl.toUpperCase()}. ${dir.toUpperCase()}`.slice(0, 200);
+  const etiqueta = await etiquetaPrioridad(env, e.tablero.id, !!d.urgente).catch(() => null);
   const desc = `- CLIENTE/NOMBRE: ${cl}\n- TELÉFONO DE CONTACTO: ${String(d.telefono || "").trim()}\n- DIRECCIÓN COMPLETA: ${dir}\n- DESCRIPCIÓN DE LA AVERÍA: ${String(d.descripcion).trim()}\n- OTRA INFORMACIÓN DE INTERES: Creada desde D.A.N. por ${user}`;
-  const card = await t(env, "/cards", { method: "POST", params: { idList: lista.id, name, desc, pos: "top" } });
+  const card = await t(env, "/cards", { method: "POST", params: { idList: lista.id, name, desc, pos: "top", ...(etiqueta ? { idLabels: etiqueta } : {}) } });
   // Se marca como vista para que el aviso de 5 minutos no la repita (el aviso se manda ya desde el servidor)
   if (env.DAN_KV) {
     const v = (await env.DAN_KV.get("trello:vistas", "json").catch(() => null)) || [];
     await env.DAN_KV.put("trello:vistas", JSON.stringify([...v, card.id].slice(-500)));
   }
   return { resultado: { ...resumen(card, e.pendientes), lista: lista.nombre, creada_por: user, nueva: true } };
+}
+
+// Etiqueta de color en Trello: URGENTE (roja) o NORMAL (verde). Si no existe en el tablero, se crea.
+async function etiquetaPrioridad(env, idBoard, urgente) {
+  const nombre = urgente ? "URGENTE" : "NORMAL", color = urgente ? "red" : "green";
+  const ls = await t(env, `/boards/${idBoard}/labels`, { params: { fields: "name,color", limit: "100" } });
+  const ya = ls.find((l) => norm(l.name) === nombre);
+  if (ya) return ya.id;
+  const nueva = await t(env, "/labels", { method: "POST", params: { name: nombre, color, idBoard } });
+  return nueva.id;
 }
