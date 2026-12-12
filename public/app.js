@@ -77,6 +77,7 @@ requestAnimationFrame(animate);
 // y todo acaba absorbido por el núcleo, que se ilumina ----------------
 const linksCanvas = $("links");
 const lctx = linksCanvas.getContext("2d");
+let trineos = [], regalos = [], nextTrineo = 0, nextRegalo = 0;
 let paneles = [], marcas = [], flashes = [], linksAlpha = 0, absorb = 0, lastLinks = 0, wasThinking = false, nextPanel = 0, nextMarca = 0, marcaIdx = 0;
 // Coordenadas normalizadas 0..1 sobre el lienzo (24 % mayor que la escena); núcleo en el centro
 const C = 0.5, R_CORE = 0.172;
@@ -307,12 +308,87 @@ function dibujarMarca(m, S, t, dpr) {
   return true;
 }
 
+// ---- Navidad: trineo con renos en neón que cruza por encima y entra en el núcleo, y regalos que salen de él ----
+function neon(color, dpr, ancho = 1.6) { lctx.strokeStyle = `rgb(${color})`; lctx.lineWidth = ancho * dpr; lctx.shadowColor = `rgb(${color})`; lctx.shadowBlur = 9 * dpr; lctx.lineCap = "round"; lctx.lineJoin = "round"; }
+function dibujarTrineo(tr, S, t, dpr) {
+  const dur = 2.8, f = t / dur;
+  if (f >= 1) { absorb = Math.min(0.9, absorb + 0.4); flashes.push({ x: C, y: C, a: 1, color: AZUL, grande: true }); flashes.push({ x: C, y: C, a: 0.8, color: NARANJA, grande: true }); return false; }
+  // Curva: entra por un lado alto, cruza por encima del núcleo y cae en espiral hacia el centro
+  const dir = tr.izq ? 1 : -1;
+  const p0 = { x: C - dir * 0.5, y: 0.2 }, p1 = { x: C + dir * 0.1, y: -0.02 }, p2 = { x: C + dir * 0.42, y: 0.3 }, p3 = { x: C, y: C };
+  const e = f < 0.75 ? f / 0.75 * 0.8 : 0.8 + (f - 0.75) / 0.25 * 0.2;
+  const b = (a, b2, c, d, u) => (1 - u) ** 3 * a + 3 * (1 - u) ** 2 * u * b2 + 3 * (1 - u) * u * u * c + u ** 3 * d;
+  const x = b(p0.x, p1.x, p2.x, p3.x, e) * S, y = b(p0.y, p1.y, p2.y, p3.y, e) * S;
+  const x2 = b(p0.x, p1.x, p2.x, p3.x, Math.min(1, e + 0.01)) * S, y2 = b(p0.y, p1.y, p2.y, p3.y, Math.min(1, e + 0.01)) * S;
+  // De pie siempre: solo se inclina un poco según baje o suba, y mira hacia donde va
+  const vx = x2 - x, vy = y2 - y, haciaDer = vx >= 0;
+  const ang = Math.max(-0.45, Math.min(0.45, Math.atan2(vy, Math.abs(vx) || 0.001)));
+  const esc = S * 0.0036 * (1 - Math.max(0, f - 0.7) / 0.3 * 0.85);
+  lctx.save();
+  lctx.globalAlpha = linksAlpha * Math.min(1, f * 6);
+  // estela de estrellitas
+  for (let k = 1; k <= 6; k++) {
+    const u = Math.max(0, e - k * 0.025);
+    const sx = b(p0.x, p1.x, p2.x, p3.x, u) * S, sy = b(p0.y, p1.y, p2.y, p3.y, u) * S;
+    lctx.fillStyle = `rgba(${k % 2 ? AZUL : NARANJA},${0.7 - k * 0.1})`; lctx.shadowColor = `rgb(${AZUL})`; lctx.shadowBlur = 6 * dpr;
+    lctx.beginPath(); lctx.arc(sx, sy + Math.sin(t * 20 + k) * 2 * dpr, (2.2 - k * 0.25) * dpr, 0, 7); lctx.fill();
+  }
+  lctx.translate(x, y); lctx.scale(haciaDer ? esc : -esc, esc); lctx.rotate(ang);
+  const salto = Math.sin(t * 14) * 2;
+  // trineo (curvas en neón naranja) con saco
+  neon(NARANJA, dpr / esc * 1.1);
+  lctx.beginPath(); lctx.moveTo(-58, 8); lctx.quadraticCurveTo(-60, 16, -50, 16); lctx.lineTo(-14, 16); lctx.quadraticCurveTo(-6, 16, -4, 10); lctx.stroke(); // patín
+  lctx.beginPath(); lctx.moveTo(-52, 10); lctx.lineTo(-54, -6); lctx.lineTo(-26, -6); lctx.quadraticCurveTo(-16, -6, -14, 2); lctx.lineTo(-14, 10); lctx.closePath(); lctx.stroke(); // caja
+  neon(AZUL, dpr / esc * 1.1);
+  lctx.beginPath(); lctx.arc(-44, -12, 8, Math.PI, 0); lctx.lineTo(-36, -6); lctx.lineTo(-52, -6); lctx.closePath(); lctx.stroke(); // saco
+  // riendas
+  lctx.globalAlpha *= 0.7; lctx.beginPath(); lctx.moveTo(-16, -2); lctx.quadraticCurveTo(0, -10 + salto, 18, -6 + salto); lctx.stroke(); lctx.globalAlpha /= 0.7;
+  // dos renos en neón azul
+  for (const [dx, fase] of [[22, 0], [50, 1.4]]) {
+    const yy = Math.sin(t * 14 + fase) * 2.5;
+    lctx.save(); lctx.translate(dx, yy);
+    lctx.beginPath(); lctx.ellipse(0, 0, 10, 5, 0, 0, 7); lctx.stroke(); // cuerpo
+    lctx.beginPath(); lctx.moveTo(8, -3); lctx.lineTo(13, -10); lctx.stroke(); // cuello
+    lctx.beginPath(); lctx.arc(15, -11, 3, 0, 7); lctx.stroke(); // cabeza
+    lctx.beginPath(); lctx.moveTo(14, -14); lctx.lineTo(12, -20); lctx.moveTo(13, -17); lctx.lineTo(9, -19); lctx.moveTo(16, -14); lctx.lineTo(19, -20); lctx.moveTo(18, -18); lctx.lineTo(22, -19); lctx.stroke(); // cuernos
+    const pata = Math.sin(t * 18 + fase) * 4;
+    lctx.beginPath(); lctx.moveTo(-6, 4); lctx.lineTo(-8 - pata, 11); lctx.moveTo(6, 4); lctx.lineTo(8 + pata, 11); lctx.stroke(); // patas
+    lctx.restore();
+  }
+  // nariz roja del primero
+  lctx.fillStyle = "rgb(255,70,70)"; lctx.shadowColor = "rgb(255,70,70)"; lctx.shadowBlur = 10 * dpr / esc;
+  lctx.beginPath(); lctx.arc(50 + 18, -11 + Math.sin(t * 14 + 1.4) * 2.5, 1.8, 0, 7); lctx.fill();
+  lctx.restore();
+  lctx.shadowBlur = 0;
+  return true;
+}
+function dibujarRegalo(g, S, t, dpr) {
+  const dur = 1.6, f = t / dur;
+  if (f >= 1) return false;
+  const ease = 1 - (1 - f) ** 3;
+  const r = R_CORE + (0.43 - R_CORE) * ease;
+  const x = (C + Math.cos(g.a) * r) * S, y = (C + Math.sin(g.a) * r) * S - Math.sin(f * Math.PI) * S * 0.03;
+  const lado = S * 0.045 * (0.5 + ease * 0.6);
+  lctx.save();
+  lctx.globalAlpha = linksAlpha * Math.min(1, f * 6) * (1 - Math.max(0, f - 0.75) * 4);
+  lctx.translate(x, y); lctx.rotate(g.giro * f);
+  neon(g.color, dpr, 1.5);
+  lctx.fillStyle = "rgba(4,14,28,.75)";
+  lctx.fillRect(-lado / 2, -lado / 2, lado, lado); lctx.strokeRect(-lado / 2, -lado / 2, lado, lado);
+  neon(g.color === AZUL ? NARANJA : AZUL, dpr, 1.3);
+  lctx.beginPath(); lctx.moveTo(0, -lado / 2); lctx.lineTo(0, lado / 2); lctx.moveTo(-lado / 2, 0); lctx.lineTo(lado / 2, 0); lctx.stroke(); // cinta
+  lctx.beginPath(); lctx.ellipse(-lado * 0.16, -lado / 2 - lado * 0.1, lado * 0.16, lado * 0.09, -0.5, 0, 7); lctx.ellipse(lado * 0.16, -lado / 2 - lado * 0.1, lado * 0.16, lado * 0.09, 0.5, 0, 7); lctx.stroke(); // lazo
+  lctx.restore();
+  lctx.shadowBlur = 0;
+  return true;
+}
+
 function drawLinks(now) {
   const dt = Math.min(0.05, (now - (lastLinks || now)) / 1000);
   lastLinks = now;
   const s = now / 1000;
   const thinking = mode === "thinking";
-  if (thinking && !wasThinking) { paneles = []; marcas = []; flashes = []; nextPanel = s + 0.1; nextMarca = s + 0.7; contIdx = (Math.random() * CONTENIDO.length) | 0; }
+  if (thinking && !wasThinking) { trineos = []; regalos = []; nextTrineo = s + 1.2; nextRegalo = s + 0.9; paneles = []; marcas = []; flashes = []; nextPanel = s + 0.1; nextMarca = s + 0.7; contIdx = (Math.random() * CONTENIDO.length) | 0; }
   wasThinking = thinking;
   linksAlpha += ((thinking ? 1 : 0) - linksAlpha) * Math.min(1, dt * (thinking ? 4 : 2.5));
   absorb *= Math.pow(0.12, dt);
@@ -328,6 +404,12 @@ function drawLinks(now) {
     const txt = marcaIdx++ % 2 ? "CLEMSA" : "FAAC";
     marcas.push({ txt, x: C + Math.cos(a) * 0.34, y: C + Math.sin(a) * 0.4, t0: s, color: txt === "CLEMSA" ? NARANJA : AZUL });
     nextMarca = s + 1.6 + Math.random() * 0.8;
+  }
+  if (document.body.classList.contains("navidad")) {
+    if (thinking && s >= nextTrineo) { const izq = Math.random() < 0.5; trineos.push({ t0: s, izq }); nextTrineo = s + 4 + Math.random() * 2; }
+    if (thinking && s >= nextRegalo && regalos.length < 6) { regalos.push({ t0: s, a: Math.random() * Math.PI * 2, color: Math.random() < 0.5 ? AZUL : NARANJA, giro: (Math.random() - 0.5) * 4 }); nextRegalo = s + 0.45 + Math.random() * 0.5; }
+    regalos = regalos.filter((g) => dibujarRegalo(g, S, s - g.t0, dpr));
+    trineos = trineos.filter((tr) => dibujarTrineo(tr, S, s - tr.t0, dpr));
   }
   paneles = paneles.filter((p) => dibujarPanel(p, S, s - p.t0, dpr));
   marcas = marcas.filter((m) => dibujarMarca(m, S, s - m.t0, dpr));
@@ -934,7 +1016,7 @@ setInterval(() => { if (!document.hidden) cargarAverias(); }, 180000);
   mirar();
 }
 
-// Diciembre: gorro de Papá Noel en neón (del 1 al 31; ?navidad=1 para verlo cualquier día)
+// Diciembre: mientras DAN piensa, además de FAAC y CLEMSA entran el trineo de Papá Noel y salen regalos (del 1 al 31; ?navidad=1 para verlo cualquier día)
 document.body.classList.toggle("navidad", new Date().getMonth() === 11 || new URLSearchParams(location.search).has("navidad"));
 
 // ---------------- Conversación ----------------
