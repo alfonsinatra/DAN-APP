@@ -23,7 +23,7 @@ import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, importarHist
 import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo, enviarBorrador, descartarBorrador } from "./correo.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
-import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH } from "./rrhh.js";
+import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -184,7 +184,7 @@ export default {
         if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
         const b = url.pathname === "/api/rrhh/doc" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
         const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
-        if (url.pathname === "/api/rrhh/mio") return json(await misRRHH(env, user));
+        if (url.pathname === "/api/rrhh/mio") { const m = await misRRHH(env, user); return json(m.saldo?.error ? { error: m.saldo.error } : m, m.saldo?.error ? 400 : 200); }
         if (url.pathname === "/api/rrhh/pedir") return res(await pedirRRHH(env, user, b));
         if (url.pathname === "/api/rrhh/justificante") return res(await anadirJustificante(env, user, b));
         if (url.pathname === "/api/rrhh/cancelar") return res(await cancelarRRHH(env, user, b));
@@ -379,7 +379,7 @@ async function chat(request, env, user, ctx) {
         TOOL_HISTORIAL,
         TOOL_MANUAL,
         ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
-        ...(env.DAN_KV ? [TOOL_RRHH] : []),
+        ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
         ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),

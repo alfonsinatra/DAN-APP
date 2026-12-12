@@ -28,6 +28,10 @@ export const TIPOS_DEFECTO = [
 ];
 const vacDefecto = (env) => parseFloat(env.VACACIONES_DIAS) || 22;
 const correoRRHH = (env) => env.RRHH_EMAIL || env.FICHAJE_EMAIL || "s.alvira@dotics.es";
+// El dueño (Alfonso) no es empleado: no tiene vacaciones ni portal; solo supervisa
+const exentos = (env) => String(env.RRHH_EXENTOS ?? "Alfonso").split(/[,;]+/).map(norm).filter(Boolean);
+export const esEmpleado = (env, n) => !exentos(env).includes(norm(n));
+const empleados = (env) => tecnicos(env).filter((n) => esEmpleado(env, n));
 const oficina = (env) => tecnicos(env).filter((n) => gestionaFichajes(env, n));
 
 async function config(env) {
@@ -51,6 +55,7 @@ export function diasLaborables(env, desde, hasta) {
 export async function saldo(env, user, anio) {
   anio = String(anio || madrid().fecha.slice(0, 4));
   const n = nombreReal(env, user); if (!n) return { error: "Persona desconocida." };
+  if (!esEmpleado(env, n)) return { error: `${n} no es empleado: no tiene saldo de vacaciones.` };
   const cfg = await config(env);
   const p = cfg.personas[anio]?.[n] || {};
   const sols = (await solicitudes(env, anio)).filter((s) => norm(s.user) === norm(n));
@@ -74,6 +79,7 @@ export async function pedir(env, user, b = {}) {
   if (!env.DAN_KV) return { error: "No disponible (falta KV)." };
   const n = nombreReal(env, b.para && gestionaFichajes(env, user) ? b.para : user);
   if (!n) return { error: "Persona desconocida." };
+  if (!esEmpleado(env, n)) return { error: `${n} no es empleado: no pide vacaciones ni permisos.` };
   const cfg = await config(env);
   const t = tipoDe(cfg, b.tipo);
   if (!t) return { error: "Tipo de petición desconocido. Tipos: " + cfg.tipos.map((x) => x.id).join(", ") };
@@ -226,7 +232,7 @@ export async function equipo(env, mes) {
     if (quien.length) dias.push({ fecha: f, laborable: esLaborable(env, f), quien, solape: new Set(quien.map((q) => q.user)).size > 1 });
   }
   const saldos = [];
-  for (const n of tecnicos(env)) { const s = await saldo(env, n, mes.slice(0, 4)); const v = s.tipos.find((t) => t.id === "vacaciones"); saldos.push({ user: n, cupo: v.cupo, arrastre: v.arrastre, aprobados: v.aprobados, pendientes: v.pendientes, disponibles: v.disponibles }); }
+  for (const n of empleados(env)) { const s = await saldo(env, n, mes.slice(0, 4)); const v = s.tipos.find((t) => t.id === "vacaciones"); saldos.push({ user: n, cupo: v.cupo, arrastre: v.arrastre, aprobados: v.aprobados, pendientes: v.pendientes, disponibles: v.disponibles }); }
   return { mes, dias, saldos };
 }
 export async function avisosRRHH(env) {
@@ -258,7 +264,7 @@ export async function ajustes(env, user, b = {}) {
     }
     await env.DAN_KV.put("rrhh:config", JSON.stringify(cfg));
   }
-  return { resultado: { anio, tipos: cfg.tipos, personas: tecnicos(env).map((n) => ({ user: n, vacaciones: cfg.personas[anio]?.[n]?.vacaciones ?? vacDefecto(env), arrastre: cfg.personas[anio]?.[n]?.arrastre || 0 })), por_defecto: vacDefecto(env) } };
+  return { resultado: { anio, tipos: cfg.tipos, personas: empleados(env).map((n) => ({ user: n, vacaciones: cfg.personas[anio]?.[n]?.vacaciones ?? vacDefecto(env), arrastre: cfg.personas[anio]?.[n]?.arrastre || 0 })), por_defecto: vacDefecto(env) } };
 }
 
 // ---------- Herramienta de voz ----------

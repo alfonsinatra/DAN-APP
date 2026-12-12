@@ -590,6 +590,8 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   $("ceoMenu").classList.add("hidden");
   const a = b.dataset.a;
   if (a === "stats") return abrirStats();
+  if (a === "rrhh") return abrirRRHH("pendientes");
+  if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
   if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
   if (a === "correo" || a === "correo_conectar") {
     try {
@@ -1350,7 +1352,7 @@ function abrirPortal() {
 }
 $("btnPortal").onclick = abrirPortal;
 $("portalClose").onclick = () => $("portalPanel").classList.add("hidden");
-document.querySelectorAll(".portal-volver").forEach((b) => (b.onclick = () => abrirPortal()));
+document.querySelectorAll(".portal-volver").forEach((b) => (b.onclick = () => { if (fichRol.dueno) b.closest(".stats-panel").classList.add("hidden"); else abrirPortal(); }));
 function pintarBadgePortal() {
   const n = Object.values(portalAvisos).reduce((a, v) => a + (typeof v === "number" ? v : v ? 1 : 0), 0);
   $("portalBadge").textContent = n > 9 ? "9+" : String(n);
@@ -1366,10 +1368,10 @@ function abrirRRHH(vista) {
 }
 $("rrhhClose").onclick = () => $("rrhhPanel").classList.add("hidden");
 function pintarTabsRRHH() {
-  const tabs = [["mio", "Lo mío"]];
+  const tabs = fichRol.dueno ? [] : [["mio", "Lo mío"]];
   if (fichRol.oficina) tabs.push(["pendientes", "Pendientes"], ["equipo", "Equipo"], ["ajustes", "Ajustes"]);
   $("rrhhTabs").classList.toggle("hidden", tabs.length < 2);
-  if (!tabs.some((t) => t[0] === rrhhVista)) rrhhVista = "mio";
+  if (!tabs.some((t) => t[0] === rrhhVista)) rrhhVista = tabs[0][0];
   $("rrhhTabs").innerHTML = tabs.map(([k, t]) => `<button class="btn stats-tab ${k === rrhhVista ? "active" : ""}" data-k="${k}">${t}</button>`).join("");
   $("rrhhTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { rrhhVista = b.dataset.k; pintarTabsRRHH(); cargarRRHH(); }));
 }
@@ -2381,7 +2383,9 @@ async function start() {
     $("btnStats").classList.toggle("hidden", !s.admin);
     $("btnCarolina").classList.toggle("hidden", !s.carolina);
     fichRol = { ficha: !!s.ficha, oficina: !!s.fichajes_oficina };
-    $("btnPortal").classList.remove("hidden");
+    fichRol.dueno = !!s.admin && !s.ficha; // el dueño no es empleado: sin portal, supervisa desde 👑
+    $("btnPortal").classList.toggle("hidden", fichRol.dueno);
+    document.querySelectorAll(".portal-volver").forEach((b) => b.classList.toggle("hidden", fichRol.dueno));
     refrescarPortal();
     const qr = new URLSearchParams(location.search).get("rrhh");
     if (qr) { window.history.replaceState(null, "", "/"); abrirRRHH(qr === "pendientes" && fichRol.oficina ? "pendientes" : "mio"); }
