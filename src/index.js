@@ -24,6 +24,7 @@ import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, u
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
 import { TOOL_FICHAJE, fichajeTool, fichar, ficharPorOficina, corregir as corregirFichaje, ausencia as ausenciaFichaje, misFichajes, panelHoy, panelMes, pdfMes, cronFichajes, avisosFichaje, ficha, gestionaFichajes, firmarMes, informeMensual } from "./fichajes.js";
 import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJustificante, leerDoc as leerDocRRHH, resolver as resolverRRHH, cancelar as cancelarRRHH, mias as misRRHH, pendientes as pendientesRRHH, equipo as equipoRRHH, ajustes as ajustesRRHH, avisosRRHH, esEmpleado as esEmpleadoRRHH } from "./rrhh.js";
+import { TOOL_GASTOS, gastosTool, misGastos, leerTicket, subirTicket, anularTicket, archivoTicket, equipoGastos, reembolsar as reembolsarGasto, informeGastos, cronGastos, pdfGastos } from "./gastos.js";
 import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
 import { conPersonal, sesionValida, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
 import { IDIOMAS, idiomaDe, instruccionIdioma } from "./idioma.js";
@@ -51,6 +52,8 @@ export default {
       ctx.waitUntil(leadsNuevos(env).catch((e) => console.error("Leads", e?.message)));
       // Fichajes: recordatorio a la hora de entrada/salida y salida automática si no se fichó
       ctx.waitUntil(cronFichajes(env).catch((e) => console.error("Fichajes", e?.message)));
+      // Gastos: el día 1 por la mañana, informe del mes anterior a Sandra
+      ctx.waitUntil(cronGastos(env).catch((e) => console.error("Gastos", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
@@ -212,6 +215,34 @@ export default {
         const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
         if (url.pathname === "/api/personal/ver") return res(await verPersonal(env, user));
         if (url.pathname === "/api/personal/cambiar") return res(await cambiarPersonal(env, user, b));
+        return json({ error: "Ruta no encontrada" }, 404);
+      }
+      // 💶 Tickets de gastos — cada empleado los suyos; Sandra y dirección, el equipo
+      if (url.pathname.startsWith("/api/gastos/")) {
+        if (!env.DAN_KV) return json({ error: "No disponible (falta KV)" }, 501);
+        const of = gestionaFichajes(env, user);
+        if (!of && !esEmpleadoRRHH(env, user)) return json({ error: "No disponible para tu usuario" }, 403);
+        if (url.pathname === "/api/gastos/archivo") {
+          const f = await archivoTicket(env, user, url.searchParams.get("id"));
+          if (!f) return json({ error: "No encontrado" }, 404);
+          return new Response(Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)), { headers: { "Content-Type": f.mime, "Content-Disposition": `inline; filename="${encodeURIComponent(f.nombre)}"`, "Cache-Control": "no-store" } });
+        }
+        if (url.pathname === "/api/gastos/pdf") {
+          if (!of) return json({ error: "Solo para Sandra y la dirección" }, 403);
+          const mes = /^\d{4}-\d{2}$/.test(url.searchParams.get("mes") || "") ? url.searchParams.get("mes") : undefined;
+          const bytes = await pdfGastos(env, mes);
+          return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="Gastos-${mes || "mes"}.pdf"`, "Cache-Control": "no-store" } });
+        }
+        const b = await request.json().catch(() => ({}));
+        const res = (out) => json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+        if (url.pathname === "/api/gastos/mio") return esEmpleadoRRHH(env, user) ? json(await misGastos(env, user, b)) : json({ error: "No tienes monedero de gastos." }, 403);
+        if (url.pathname === "/api/gastos/leer") return res(await leerTicket(env, user, b));
+        if (url.pathname === "/api/gastos/subir") return res(await subirTicket(env, user, b));
+        if (url.pathname === "/api/gastos/anular") return res(await anularTicket(env, user, b));
+        if (!of) return json({ error: "Solo para Sandra y la dirección" }, 403);
+        if (url.pathname === "/api/gastos/equipo") return res(await equipoGastos(env, user, b));
+        if (url.pathname === "/api/gastos/reembolsar") return res(await reembolsarGasto(env, user, b));
+        if (url.pathname === "/api/gastos/informe") { const r = await informeGastos(env, { mes: b.mes, forzar: true }); return json(r, r.ok ? 200 : 502); }
         return json({ error: "Ruta no encontrada" }, 404);
       }
       // 📁 Plataformas documentales (CAE) — Sandra y dirección
@@ -454,6 +485,7 @@ async function chat(request, env, user, ctx) {
         ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
         ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
         ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
+        ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_GASTOS] : []),
         ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
         ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
         ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
@@ -522,6 +554,11 @@ async function chat(request, env, user, ctx) {
       }
       if (block.name === TOOL_PERSONAL.name) {
         const out = await personalTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+        continue;
+      }
+      if (block.name === TOOL_GASTOS.name) {
+        const out = await gastosTool(env, block.input, user).catch((e) => ({ error: e?.message }));
         results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
         continue;
       }

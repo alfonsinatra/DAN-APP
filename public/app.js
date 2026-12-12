@@ -594,6 +594,7 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
   if (a === "rrhh") return abrirRRHH("pendientes");
   if (a === "legal") return abrirLegal();
   if (a === "cae") return abrirCAE("resumen");
+  if (a === "gastos") return abrirGastos("equipo");
   if (a === "personal") return abrirPersonal();
   if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
   if (a === "leads") { $("leadsBody").innerHTML = ""; return abrirStatsCarolina("m3"); }
@@ -1345,6 +1346,7 @@ async function ficharPorVoz(tipo) {
 // El portal es solo lo PERSONAL del trabajador. Lo de oficina (RR. HH., plataformas, legal, fichajes del equipo) va en la barra de su perfil (ver ACCESOS).
 const SECCIONES_PORTAL = [
   { id: "fichajes", ico: "⏱️", tit: "Mis fichajes", txt: "Fichar, ver mis horas y mi registro mensual (PDF)", ver: () => fichRol.ficha, abrir: () => abrirFichajes({ mio: true }) },
+  { id: "gastos", ico: "💶", tit: "Gastos", txt: "Mis tickets y lo que me debe la empresa", ver: () => !fichRol.dueno, abrir: () => abrirGastos("mio") },
   { id: "vacaciones", ico: "🏖️", tit: "Vacaciones y permisos", txt: "Mis días, pedir vacaciones u horas, enviar justificantes y bajas", ver: () => true, abrir: () => abrirRRHH("mio") },
   { id: "rrhh", ico: "🗂️", tit: "RR. HH. (oficina)", txt: "Peticiones pendientes, calendario del equipo y ajustes", ver: () => false, abrir: () => abrirRRHH("pendientes") },
   { id: "cae", ico: "📁", tit: "Plataformas documentales", txt: "Dokify, Nalanda, CTAIMA… documentos, caducidades y qué está subido en cada una", ver: () => false, abrir: () => abrirCAE() },
@@ -1353,7 +1355,7 @@ const SECCIONES_PORTAL = [
 ];
 let portalAvisos = {};
 function abrirPortal() {
-  ["fichajePanel", "rrhhPanel", "legalPanel", "caePanel"].forEach((id) => $(id).classList.add("hidden"));
+  ["fichajePanel", "rrhhPanel", "legalPanel", "caePanel", "gastosPanel"].forEach((id) => $(id).classList.add("hidden"));
   $("portalPanel").classList.remove("hidden");
   $("portalBody").innerHTML = `<div class="portal-hola">Hola, ${escF(store.name)}.</div><div class="portal-grid">${SECCIONES_PORTAL.filter((s) => s.ver()).map((s) => `<button class="portal-tile" data-s="${s.id}"><span class="portal-ico">${s.ico}</span><b>${escF(s.tit)}</b><span>${escF(s.txt)}</span>${portalAvisos[s.id] ? `<i class="badge">${escF(portalAvisos[s.id])}</i>` : ""}</button>`).join("")}</div>`;
   if (fichRol.oficina) { $("portalBody").insertAdjacentHTML("beforeend", `<h4>👥 Plantilla</h4><div id="plantilla" class="plantilla">Cargando…</div>`); pintarPlantilla(); }
@@ -1752,6 +1754,132 @@ function formPlatCAE(p, donde) {
 // Cada persona tiene la barra de su perfil (técnico, oficina/RR. HH., dirección) y puede elegir y ordenar sus iconos
 // desde «⋯ Más → Personalizar». Se guarda en su perfil (KV pref:<usuario>), así la ve igual en todos sus dispositivos.
 let barraUsuario = null, desdePortal = false, perfilRol = { admin: false, carolina: false };
+// ---------------- 💶 Gastos (tickets) ----------------
+// Cada empleado sube la foto del ticket y marca si pagó la empresa (solo justificante) o él (suma a su monedero).
+// Sandra (y la dirección) ve los tickets del equipo, los saldos y marca los reembolsos.
+let gastosVista = "mio", gastosMes = null, gastosCats = {};
+const eurF = (n) => (+n || 0).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+const fechaCorta = (f) => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(2, 4)}` : "";
+function abrirGastos(vista) {
+  ["portalPanel"].forEach((id) => $(id).classList.add("hidden"));
+  if (vista) gastosVista = vista;
+  if (fichRol.dueno) gastosVista = "equipo";
+  $("gastosPanel").classList.remove("hidden"); $("gastosMsg").textContent = "";
+  pintarTabsGastos(); cargarGastos();
+}
+$("gastosClose").onclick = () => $("gastosPanel").classList.add("hidden");
+function pintarTabsGastos() {
+  const tabs = [...(fichRol.dueno ? [] : [["mio", "Lo mío"]]), ...(fichRol.oficina ? [["equipo", "Equipo"]] : [])];
+  $("gastosTabs").innerHTML = tabs.length > 1 ? tabs.map(([k, t]) => `<button class="btn stats-tab ${k === gastosVista ? "active" : ""}" data-k="${k}">${t}</button>`).join("") : "";
+  $("gastosTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { gastosVista = b.dataset.k; pintarTabsGastos(); cargarGastos(); }));
+}
+async function cargarGastos() {
+  $("gastosBody").innerHTML = "Cargando…";
+  try { if (gastosVista === "equipo") await pintarEquipoGastos(); else await pintarMisGastos(); }
+  catch (e) { $("gastosBody").innerHTML = `<div class="stat-line">⚠️ ${escF(e.message)}</div>`; }
+}
+async function verTicket(id) {
+  try { const r = await fetch(`/api/gastos/archivo?id=${encodeURIComponent(id)}`, { headers: { Authorization: "Bearer " + store.token } }); if (!r.ok) throw new Error("No encontrado"); window.open(URL.createObjectURL(await r.blob()), "_blank"); }
+  catch (e) { $("gastosMsg").textContent = "⚠️ " + e.message; }
+}
+const filaTicket = (t, anular) => `<div class="gas-t ${t.anulado ? "gas-anulado" : ""} ${t.pago === "propio" ? "gas-propio" : ""}">
+  <div><b>${escF(t.comercio || "Ticket")}</b> <span class="small">${escF(fechaCorta(t.fecha))} · ${escF(gastosCats[t.categoria] || "")}</span>
+  <div class="small">${escF(t.concepto || "")}${t.anulado ? ` · <b>Anulado</b>${t.motivo_anulado ? ": " + escF(t.motivo_anulado) : ""}` : ""}</div>
+  <div class="small">${t.pago === "propio" ? "💳 Pagado con su dinero" : "🏢 Pagado por la empresa"}</div></div>
+  <div class="gas-der"><b class="gas-imp">${eurF(t.importe)}</b><div class="cae-acc"><button class="btn fich-mini" data-ver="${escF(t.id)}">👁️ Ver</button>${anular && !t.anulado ? `<button class="btn fich-mini" data-anular="${escF(t.id)}" data-mes="${escF(t.fecha.slice(0, 7))}">Anular</button>` : ""}</div></div></div>`;
+function enlazarTickets(cont, recargar) {
+  cont.querySelectorAll("[data-ver]").forEach((b) => (b.onclick = () => verTicket(b.dataset.ver)));
+  cont.querySelectorAll("[data-anular]").forEach((b) => (b.onclick = async () => {
+    const motivo = fichRol.oficina ? prompt("Motivo para anular el ticket:") : "";
+    if (motivo === null) return;
+    try { await api("/api/gastos/anular", { id: b.dataset.anular, mes: b.dataset.mes, motivo }); $("gastosMsg").textContent = "Ticket anulado."; recargar(); }
+    catch (e) { $("gastosMsg").textContent = "⚠️ " + e.message; }
+  }));
+}
+async function pintarMisGastos() {
+  const d = await api("/api/gastos/mio", {}); gastosCats = d.categorias || {};
+  const m = d.monedero;
+  $("gastosBody").innerHTML = `<div class="gas-monedero"><div class="small">La empresa te debe</div><div class="gas-saldo">${eurF(m.saldo)}</div>
+      <div class="small">Pagado con tu dinero: ${eurF(m.gastado)} · Ya devuelto: ${eurF(m.reembolsado)}</div></div>
+    <button class="btn primary gas-subir" id="gasSubir">📷 Subir ticket</button>
+    <div id="gasForm"></div>
+    <h4>Mis tickets</h4>
+    ${d.tickets.length ? d.tickets.map((t) => filaTicket(t, !t.anulado && t.subido && new Date(t.subido).toDateString() === new Date().toDateString())).join("") : `<div class="stat-line">Aún no has subido ningún ticket.</div>`}
+    ${m.reembolsos.length ? `<h4>Devoluciones</h4>${m.reembolsos.map((r) => `<div class="stat-line">✅ ${escF(fechaCorta(r.fecha))} · ${eurF(r.importe)}${r.nota ? " · " + escF(r.nota) : ""}</div>`).join("")}` : ""}`;
+  $("gasSubir").onclick = () => formTicket();
+  enlazarTickets($("gastosBody"), cargarGastos);
+}
+function formTicket(para) {
+  const hoy = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  $("gasForm").innerHTML = `<div class="fich-form gas-form">
+    <label class="gas-foto">📷 Foto o PDF del ticket<input type="file" id="gasFile" accept="image/*,application/pdf" capture="environment"></label>
+    <div id="gasFileTxt" class="small"></div>
+    <label>Importe (€)<input type="text" inputmode="decimal" id="gasImp" placeholder="0,00"></label>
+    <label>Fecha<input type="date" id="gasFec" value="${hoy}" max="${hoy}"></label>
+    <label>Comercio<input type="text" id="gasCom" maxlength="80"></label>
+    <label>Concepto<input type="text" id="gasCon" maxlength="160" placeholder="Gasoil, material, comida…"></label>
+    <label>Categoría<select id="gasCat">${Object.entries(gastosCats).map(([k, v]) => `<option value="${k}">${escF(v)}</option>`).join("")}</select></label>
+    <div class="gas-pago"><b>¿Quién lo pagó?</b>
+      <label><input type="radio" name="gasPago" value="empresa"> 🏢 La empresa (tarjeta o dinero de la empresa)</label>
+      <label><input type="radio" name="gasPago" value="propio"> 💳 Yo, con mi dinero (me lo tienen que devolver)</label></div>
+    <div class="gas-bot"><button class="btn" id="gasCancel">Cancelar</button><button class="btn primary" id="gasEnviar">Guardar ticket</button></div></div>`;
+  let archivo = null;
+  $("gasCancel").onclick = () => ($("gasForm").innerHTML = "");
+  $("gasFile").onchange = async (e) => {
+    try {
+      archivo = await leerArchivoRRHH(e.target.files[0]); if (!archivo) return;
+      $("gasFileTxt").textContent = "📎 " + archivo.nombre + " · DAN está leyendo el ticket…";
+      const r = await api("/api/gastos/leer", { archivo });
+      if (r.importe) $("gasImp").value = String(r.importe).replace(".", ",");
+      if (r.fecha && r.fecha <= hoy) $("gasFec").value = r.fecha;
+      if (r.comercio) $("gasCom").value = r.comercio;
+      if (r.concepto) $("gasCon").value = r.concepto;
+      if (r.categoria) $("gasCat").value = r.categoria;
+      $("gasFileTxt").textContent = "📎 " + archivo.nombre + (r.legible === false || !r.importe ? " · No se lee bien: revisa los datos." : " · Leído. Revisa que esté bien y marca quién lo pagó.");
+    } catch (er) { $("gasFileTxt").textContent = "⚠️ " + er.message; }
+  };
+  $("gasEnviar").onclick = async () => {
+    const pago = document.querySelector('input[name="gasPago"]:checked')?.value;
+    if (!archivo) return ($("gasFileTxt").textContent = "⚠️ Falta la foto del ticket.");
+    if (!pago) return ($("gastosMsg").textContent = "⚠️ Marca quién lo pagó: la empresa o tú.");
+    $("gasEnviar").disabled = true;
+    try {
+      const r = await api("/api/gastos/subir", { archivo, pago, para, importe: $("gasImp").value, fecha: $("gasFec").value, comercio: $("gasCom").value, concepto: $("gasCon").value, categoria: $("gasCat").value });
+      $("gastosMsg").textContent = "✅ " + r.texto; cargarGastos(); $("gastosPanel").scrollTo(0, 0);
+    } catch (er) { $("gastosMsg").textContent = "⚠️ " + er.message; $("gasEnviar").disabled = false; }
+  };
+}
+async function pintarEquipoGastos() {
+  const d = await api("/api/gastos/equipo", { mes: gastosMes }); gastosCats = d.categorias || {}; gastosMes = d.mes;
+  const nTick = d.personas.reduce((a, p) => a + p.tickets.filter((t) => !t.anulado).length, 0);
+  $("gastosBody").innerHTML = `<div class="gas-mesbar"><input type="month" id="gasMes" value="${escF(d.mes)}"><button class="btn fich-mini" id="gasPdf">📄 PDF resumen</button>${fichRol.oficina ? `<button class="btn fich-mini" id="gasInforme">✉️ Enviar correo del mes</button>` : ""}</div>
+    <div class="rr-saldos"><div class="stat"><div class="stat-n">${eurF(d.total.empresa)}</div><div class="stat-t">pagado por la empresa</div></div><div class="stat"><div class="stat-n">${eurF(d.total.propio)}</div><div class="stat-t">pagado por empleados</div></div><div class="stat"><div class="stat-n gas-naranja">${eurF(d.total.a_devolver)}</div><div class="stat-t">pendiente de devolver</div></div></div>
+    <div class="small gas-nota">${nTick} tickets este mes. El día 1 se manda a Sandra por correo el resumen y todos los tickets del mes anterior.</div>
+    ${d.personas.map((p) => `<details class="gas-per" ${p.tickets.length ? "" : ""}><summary><b>${escF(p.user)}</b><span>🏢 ${eurF(p.empresa)} · 💳 ${eurF(p.propio)}</span><span class="${p.monedero.saldo > 0 ? "gas-naranja" : "small"}">Se le debe ${eurF(p.monedero.saldo)}</span></summary>
+      ${p.monedero.saldo > 0 ? `<div class="gas-reemb"><input type="text" inputmode="decimal" placeholder="${escF(String(p.monedero.saldo).replace(".", ","))}" data-imp="${escF(p.user)}"><button class="btn primary fich-mini" data-reemb="${escF(p.user)}" data-saldo="${p.monedero.saldo}">✅ Marcar reembolsado</button></div>` : ""}
+      ${p.tickets.length ? p.tickets.map((t) => filaTicket(t, true)).join("") : `<div class="stat-line small">Sin tickets este mes.</div>`}
+      ${p.monedero.reembolsos.length ? `<div class="small">Últimas devoluciones: ${p.monedero.reembolsos.slice(0, 3).map((r) => `${escF(fechaCorta(r.fecha))} ${eurF(r.importe)}`).join(" · ")}</div>` : ""}</details>`).join("")}`;
+  $("gasMes").onchange = (e) => { gastosMes = e.target.value; cargarGastos(); };
+  $("gasPdf").onclick = async () => {
+    try { const r = await fetch(`/api/gastos/pdf?mes=${encodeURIComponent(gastosMes)}`, { headers: { Authorization: "Bearer " + store.token } }); if (!r.ok) throw new Error("No se pudo generar"); window.open(URL.createObjectURL(await r.blob()), "_blank"); }
+    catch (e) { $("gastosMsg").textContent = "⚠️ " + e.message; }
+  };
+  if ($("gasInforme")) $("gasInforme").onclick = async () => {
+    if (!confirm(`¿Mandar ahora a Sandra el correo con los gastos de ${gastosMes}?`)) return;
+    $("gastosMsg").textContent = "Enviando…";
+    try { const r = await api("/api/gastos/informe", { mes: gastosMes }); $("gastosMsg").textContent = `✅ Enviado a ${r.to} (${r.tickets} tickets${r.correos > 1 ? `, ${r.correos} correos` : ""}).`; }
+    catch (e) { $("gastosMsg").textContent = "⚠️ " + e.message; }
+  };
+  $("gastosBody").querySelectorAll("[data-reemb]").forEach((b) => (b.onclick = async () => {
+    const imp = $("gastosBody").querySelector(`[data-imp="${CSS.escape(b.dataset.reemb)}"]`).value.trim();
+    const cuanto = imp || String(b.dataset.saldo).replace(".", ",");
+    if (!confirm(`¿Anotar que se le han devuelto ${cuanto} € a ${b.dataset.reemb}?`)) return;
+    try { const r = await api("/api/gastos/reembolsar", { para: b.dataset.reemb, importe: imp || null }); $("gastosMsg").textContent = "✅ " + r.texto; cargarGastos(); }
+    catch (e) { $("gastosMsg").textContent = "⚠️ " + e.message; }
+  }));
+  enlazarTickets($("gastosBody"), cargarGastos);
+}
+
 const ACCESOS = [
   { id: "talk", ico: "🎙️", txt: "Hablar", ver: () => true },
   { id: "write", ico: "⌨️", txt: "Escribir", ver: () => true },
@@ -1766,6 +1894,7 @@ const ACCESOS = [
   { id: "legal", ico: "⚖️", txt: "Legal RR. HH.", ver: () => fichRol.oficina, run: () => abrirLegal() },
   { id: "personal", ico: "👥", txt: "Personal", ver: () => fichRol.oficina, run: () => abrirPersonal() },
   { id: "fichar", ico: "🕗", txt: "Fichar", ver: () => fichRol.ficha, run: () => abrirFichajes({ mio: true }) },
+  { id: "gastos", ico: "💶", txt: "Gastos", ver: () => !fichRol.dueno || fichRol.oficina, run: () => abrirGastos(fichRol.dueno ? "equipo" : "mio") },
   { id: "vacaciones", ico: "🏖️", txt: "Mis vacaciones", ver: () => !fichRol.dueno, run: () => abrirRRHH("mio") },
   { id: "portal", ico: "👤", get txt() { return fichRol.oficina ? "Portal empleado" : "Mi portal"; }, ver: () => !fichRol.dueno, run: () => abrirPortal() },
   { id: "conduccion", ico: "🚐", txt: "Conducción", ver: () => true, run: () => $("btnConduccion").click() },
@@ -1935,7 +2064,7 @@ function formPersona(x, donde) {
 
 // El núcleo de DAN se ve también con los paneles abiertos (pequeño, arriba)
 {
-  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel", "caePanel", "personalPanel"].map((id) => document.getElementById(id)).filter(Boolean);
+  const paneles = ["averiasPanel", "leadsPanel", "statsPanel", "partePanel", "fichajePanel", "portalPanel", "rrhhPanel", "legalPanel", "caePanel", "personalPanel", "gastosPanel"].map((id) => document.getElementById(id)).filter(Boolean);
   const mirar = () => document.body.classList.toggle("con-panel", paneles.some((p) => !p.classList.contains("hidden")));
   const obsP = new MutationObserver(mirar);
   paneles.forEach((p) => obsP.observe(p, { attributes: true, attributeFilter: ["class"] }));
@@ -2809,6 +2938,7 @@ async function start() {
     actualizarVolver(); pintarBarra();
     refrescarPortal();
     if (new URLSearchParams(location.search).has("cae") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirCAE("resumen"); }
+    if (new URLSearchParams(location.search).has("gastos")) { const eq = new URLSearchParams(location.search).get("gastos") === "equipo" && fichRol.oficina; window.history.replaceState(null, "", "/"); if (eq || !fichRol.dueno) abrirGastos(eq || fichRol.dueno ? "equipo" : "mio"); }
     if (new URLSearchParams(location.search).has("legal") && fichRol.oficina) { window.history.replaceState(null, "", "/"); abrirLegal(); }
     const qr = new URLSearchParams(location.search).get("rrhh");
     if (qr) { window.history.replaceState(null, "", "/"); abrirRRHH(qr === "pendientes" && fichRol.oficina ? "pendientes" : "mio"); }

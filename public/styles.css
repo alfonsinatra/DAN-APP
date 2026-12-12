@@ -423,3 +423,28 @@ body.perfil-oficina #btnAverias, body.perfil-oficina #btnConduccion { display: n
 .pers-form label.cae-chk { justify-content: flex-start; }
 .pers-form label select, .pers-form label input { flex: 0 1 60%; width: auto; }
 .pers-form label.cae-chk input { flex: none; }
+
+/* 💶 Gastos */
+.gas-monedero { text-align: center; margin: 10px auto 14px; padding: 16px; border-radius: 16px; border: 1px solid rgba(255,150,40,.45); background: linear-gradient(135deg, rgba(255,140,30,.14), rgba(20,40,80,.5)); max-width: 420px; }
+.gas-saldo { font-size: 2.3rem; font-weight: 700; color: #ffb347; text-shadow: 0 0 14px rgba(255,150,40,.5); margin: 4px 0; }
+.gas-monedero .small, .gas-t .small, .gas-nota { opacity: .8; font-size: .85rem; }
+.gas-subir { display: block; margin: 0 auto 12px; font-size: 1.05rem; padding: 12px 22px; }
+.gas-t { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; padding: 9px 10px; margin: 6px 0; border-radius: 12px; border: 1px solid rgba(120,180,255,.18); border-left: 4px solid #4aa3ff; background: rgba(10,25,45,.55); }
+.gas-t.gas-propio { border-left-color: #ff9a2e; }
+.gas-t.gas-anulado { opacity: .5; text-decoration: line-through; }
+.gas-der { text-align: right; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.gas-imp { font-size: 1.05rem; }
+.gas-form label { display: flex !important; flex-direction: row !important; justify-content: space-between; align-items: center; gap: 10px; }
+.gas-form input[type=text], .gas-form input[type=date], .gas-form select { flex: 1; max-width: 62%; }
+.gas-form label.gas-foto { justify-content: center; padding: 12px; border: 1px dashed rgba(120,180,255,.5); border-radius: 12px; cursor: pointer; }
+.gas-foto input { display: none; }
+.gas-pago { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: rgba(255,150,40,.08); border: 1px solid rgba(255,150,40,.3); }
+.gas-pago label { justify-content: flex-start !important; }
+.gas-bot { display: flex; gap: 8px; justify-content: flex-end; }
+.gas-mesbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0 10px; }
+.gas-naranja { color: #ffb347; font-weight: 600; }
+.gas-per { margin: 8px 0; border-radius: 12px; border: 1px solid rgba(120,180,255,.2); background: rgba(10,25,45,.45); padding: 8px 10px; }
+.gas-per summary { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; cursor: pointer; }
+.gas-reemb { display: flex; gap: 8px; margin: 8px 0; }
+.gas-reemb input { width: 110px; }
+.gas-reemb input, .gas-mesbar input { background: rgba(10,25,45,.8); color: #e8f2ff; border: 1px solid rgba(120,180,255,.35); border-radius: 10px; padding: 6px 8px; }
