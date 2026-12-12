@@ -295,3 +295,14 @@ body.con-panel .stage { position: fixed; top: max(6px, env(safe-area-inset-top))
 body.con-panel .stage .state-label { display: none; }
 body.con-panel .stats-panel { padding-top: calc(124px + env(safe-area-inset-top)); }
 body.con-panel .sheet-box { max-height: calc(94dvh - 124px); }
+
+/* Diciembre: gorro de Papá Noel en neón azul sobre el núcleo (solo con body.navidad) */
+.gorro { display: none; position: absolute; left: 41%; top: 12%; width: 30%; z-index: 2; pointer-events: none; transform: rotate(16deg); overflow: visible;
+  filter: drop-shadow(0 0 2px #9fe9ff) drop-shadow(0 0 6px #3fd2ff) drop-shadow(0 0 14px rgba(63,150,255,.9)); animation: neon 3.2s ease-in-out infinite; }
+body.navidad .gorro { display: block; }
+.gorro path, .gorro rect, .gorro circle { fill: rgba(6,28,60,.72); stroke: #c9f6ff; stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; }
+.gorro .g-pliegue, .gorro .g-chispa { fill: none; stroke-width: 2.5; opacity: .85; }
+.gorro .g-borde, .gorro .g-pompon { fill: rgba(120,215,255,.45); }
+@keyframes neon { 0%, 100% { opacity: .95; } 48% { opacity: 1; } 50% { opacity: .55; } 52% { opacity: 1; } }
+.stage.speaking .gorro, .stage.listening .gorro { animation-duration: .9s; filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 9px #3fd2ff) drop-shadow(0 0 20px rgba(63,150,255,1)); }
+.stage.thinking .gorro { transform: rotate(8deg) translateY(-3%); transition: transform .4s; }

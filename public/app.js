@@ -934,6 +934,9 @@ setInterval(() => { if (!document.hidden) cargarAverias(); }, 180000);
   mirar();
 }
 
+// Diciembre: gorro de Papá Noel en neón (del 1 al 31; ?navidad=1 para verlo cualquier día)
+document.body.classList.toggle("navidad", new Date().getMonth() === 11 || new URLSearchParams(location.search).has("navidad"));
+
 // ---------------- Conversación ----------------
 const log = $("log");
 
