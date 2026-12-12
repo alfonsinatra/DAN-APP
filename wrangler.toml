@@ -32,6 +32,8 @@ HORARIO_UBICACION = "L-V 08:00-19:00"
 
 # Trello (averías): lista de averías nuevas sin asignar del tablero "AVERIAS/AVISOS..."
 TRELLO_LISTAS_PENDIENTES = "ABIERTAS"
+TRELLO_LISTA_EN_CURSO = "EN CURSO"
+TRELLO_LISTA_HECHAS = "RESUELTAS"
 
 # Workers AI: transcripción de voz (Whisper), funciona igual en iPhone y Android
 [ai]
