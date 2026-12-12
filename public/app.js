@@ -1533,23 +1533,22 @@ function pintarAjustes(d) {
   const num = (x) => { const v = parseFloat(String(x).replace(",", ".")); return Number.isFinite(v) ? v : 0; };
   $("rrhhBody").innerHTML = `<div class="av-acc"><label>Año <input type="number" id="rrhhAnio" value="${escF(d.anio)}" min="2024" max="2035"></label></div>
     <h4>Días de vacaciones de cada persona</h4>
-    <div class="fich-nota">Ajusta a mano lo que haga falta: días del año, lo que viene del año pasado (en positivo) o lo que pidieron <b>a cuenta</b> (en negativo, p. ej. −3), y los días que ya disfrutaron este año <b>antes de usar DAN</b>. Cada cambio queda registrado con el motivo.</div>
+    <div class="fich-nota">Ajusta a mano lo que haga falta: días del año, lo que viene del año pasado (en positivo) o lo que pidieron <b>a cuenta</b> (en negativo, p. ej. −3), y los <b>disfrutados</b> del año (suma los aceptados en DAN; corrígelo si hay días cogidos por otra vía). Cada cambio queda registrado con el motivo.</div>
     ${d.personas.map((p) => `<div class="rr-aj" data-per="${escF(p.user)}"><div class="rr-aj-h"><b>${escF(p.user)}</b><span class="rr-quedan">Quedan <b>${hNum(p.quedan ?? 0)}</b></span></div>
       <label>Días del año<input type="number" step="0.5" min="0" class="aj-vac" value="${escF(p.vacaciones)}"></label>
       <label>Del año pasado (+) o a cuenta (−)<input type="number" step="0.5" min="-60" class="aj-arr" value="${escF(p.arrastre)}"></label>
-      <label>Ya disfrutados antes de DAN<input type="number" step="0.5" min="0" class="aj-pre" value="${escF(p.previos)}"></label>
-      <div class="fich-nota">Aceptados en DAN: ${hNum(p.aprobados_dan)}${p.pendientes ? ` · pedidos sin contestar: ${hNum(p.pendientes)}` : ""}</div></div>`).join("")}
-    <label class="rr-motivo">Motivo del cambio<input type="text" id="rrMotivo" maxlength="200" placeholder="Ej.: días disfrutados antes de empezar con DAN"></label>
+      <label>Disfrutados<input type="number" step="0.5" min="0" class="aj-dis" value="${escF(p.disfrutados)}"></label>
+      <div class="fich-nota">Aceptados en DAN: ${hNum(p.aprobados_dan)}${p.ajuste ? ` · ajuste manual: ${p.ajuste > 0 ? "+" : ""}${hNum(p.ajuste)}` : ""}${p.pendientes ? ` · pedidos sin contestar: ${hNum(p.pendientes)}` : ""}</div></div>`).join("")}
+    <label class="rr-motivo">Motivo del cambio<input type="text" id="rrMotivo" maxlength="200" placeholder="Ej.: días cogidos antes de usar DAN"></label>
     <h4>Tipos de permiso</h4>
     <div id="rrTiposEd">${d.tipos.map((t) => filaTipo(t)).join("")}</div>
     <button class="btn fich-mini" id="rrTipoMas">＋ Añadir tipo</button>
     <div class="fich-nota">Cupo vacío = sin límite (se registra y ya está). Las vacaciones usan los días de cada persona.</div>
     <button class="btn primary fich-grande" id="rrGuardar">Guardar ajustes</button>
-    ${(d.historial || []).length ? `<h4>Cambios hechos (${escF(d.anio)})</h4>${d.historial.map((h) => `<div class="stat-line small">${escF(new Date(h.cuando).toLocaleDateString("es-ES"))} · <b>${escF(h.persona)}</b> · ${escF({ vacaciones: "días del año", arrastre: "año pasado / a cuenta", previos: "disfrutados antes de DAN" }[h.campo] || h.campo)}: ${hNum(h.antes)} → ${hNum(h.despues)} · ${escF(h.por)}${h.motivo ? " · «" + escF(h.motivo) + "»" : ""}</div>`).join("")}` : ""}`;
+    ${(d.historial || []).length ? `<h4>Cambios hechos (${escF(d.anio)})</h4>${d.historial.map((h) => `<div class="stat-line small">${escF(new Date(h.cuando).toLocaleDateString("es-ES"))} · <b>${escF(h.persona)}</b> · ${escF({ vacaciones: "días del año", arrastre: "año pasado / a cuenta", previos: "disfrutados", disfrutados: "disfrutados" }[h.campo] || h.campo)}: ${hNum(h.antes)} → ${hNum(h.despues)} · ${escF(h.por)}${h.motivo ? " · «" + escF(h.motivo) + "»" : ""}</div>`).join("")}` : ""}`;
   // Recalcula «Quedan» al escribir
-  const aprobados = Object.fromEntries(d.personas.map((p) => [p.user, p.aprobados_dan]));
   document.querySelectorAll(".rr-aj").forEach((c) => c.addEventListener("input", () => {
-    const q = num(c.querySelector(".aj-vac").value) + num(c.querySelector(".aj-arr").value) - num(c.querySelector(".aj-pre").value) - aprobados[c.dataset.per];
+    const q = num(c.querySelector(".aj-vac").value) + num(c.querySelector(".aj-arr").value) - num(c.querySelector(".aj-dis").value);
     c.querySelector(".rr-quedan b").textContent = hNum(Math.round(q * 2) / 2);
   }));
   $("rrhhAnio").onchange = () => cargarRRHH();
@@ -1557,7 +1556,7 @@ function pintarAjustes(d) {
   $("rrTiposEd").onclick = (e) => { if (e.target.classList.contains("rr-quitar")) e.target.closest(".rr-tipo").remove(); };
   $("rrGuardar").onclick = async () => {
     const personas = {};
-    document.querySelectorAll(".rr-aj").forEach((c) => (personas[c.dataset.per] = { vacaciones: c.querySelector(".aj-vac").value, arrastre: c.querySelector(".aj-arr").value, previos: c.querySelector(".aj-pre").value }));
+    document.querySelectorAll(".rr-aj").forEach((c) => (personas[c.dataset.per] = { vacaciones: c.querySelector(".aj-vac").value, arrastre: c.querySelector(".aj-arr").value, disfrutados: c.querySelector(".aj-dis").value }));
     const tipos = [...document.querySelectorAll(".rr-tipo")].map((f) => ({ id: f.dataset.id, nombre: f.querySelector(".rt-nom").value.trim(), unidad: f.querySelector(".rt-uni").value, cupo: f.dataset.id === "vacaciones" ? "persona" : f.querySelector(".rt-cupo").value, clase: f.dataset.clase, justificante: f.dataset.just === "1" }));
     try { await api("/api/rrhh/ajustes", { guardar: true, anio: $("rrhhAnio").value, personas, tipos, motivo: $("rrMotivo").value }); $("rrhhMsg").textContent = "✅ Ajustes guardados."; cargarRRHH(); $("rrhhPanel").scrollTo(0, 0); }
     catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; $("rrhhPanel").scrollTo(0, 0); }

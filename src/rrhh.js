@@ -66,8 +66,8 @@ export async function saldo(env, user, anio) {
     const aprob = mias.filter((s) => s.estado === "aprobada");
     const vac = t.cupo === "persona";
     const cupo = vac ? (p.vacaciones ?? vacDefecto(env)) + (p.arrastre || 0) : t.cupo == null ? null : (p.extra?.[t.id] ?? t.cupo);
-    const previos = vac ? p.previos || 0 : 0; // días ya disfrutados antes de usar DAN (ajuste de RR. HH.)
-    const aprobados = +(suma(aprob) + previos).toFixed(2);
+    const previos = vac ? p.previos || 0 : 0; // ajuste manual de RR. HH. sobre los disfrutados (puede ser negativo)
+    const aprobados = Math.max(0, +(suma(aprob) + previos).toFixed(2));
     return {
       id: t.id, nombre: t.nombre, unidad: t.unidad, cupo, arrastre: vac ? p.arrastre || 0 : undefined, previos: vac ? previos : undefined,
       aprobados, disfrutados: +(suma(aprob.filter((s) => (s.hasta || s.fecha) < hoy)) + previos).toFixed(2), pendientes: suma(mias.filter((s) => s.estado === "pendiente")),
@@ -244,6 +244,11 @@ export async function avisosRRHH(env) {
 }
 
 // ---------- Ajustes (Sandra / administrador) ----------
+// Días de vacaciones aceptados en DAN (sin el ajuste manual)
+async function aprobadosVacDAN(env, n, anio) {
+  const sols = (await solicitudes(env, anio)).filter((s) => norm(s.user) === norm(n) && s.tipo === "vacaciones" && s.estado === "aprobada");
+  return +sols.reduce((a, s) => a + (s.dias || 0), 0).toFixed(2);
+}
 export async function ajustes(env, user, b = {}) {
   if (!gestionaFichajes(env, user)) return { error: "Solo Sandra (RR. HH.) o el administrador." };
   const cfg = await config(env);
@@ -265,9 +270,14 @@ export async function ajustes(env, user, b = {}) {
       for (const [n0, v] of Object.entries(b.personas)) {
         const n = nombreReal(env, n0); if (!n) continue;
         const antes = cfg.personas[anio][n] || {};
-        const nuevo = { ...antes, vacaciones: num(v.vacaciones, 0, 60), arrastre: num(v.arrastre, -60, 60), previos: num(v.previos, 0, 60) };
-        const viejo = { vacaciones: antes.vacaciones ?? vacDefecto(env), arrastre: antes.arrastre || 0, previos: antes.previos || 0 };
-        for (const k of ["vacaciones", "arrastre", "previos"]) if (nuevo[k] !== viejo[k]) cambios.push({ persona: n, campo: k, antes: viejo[k], despues: nuevo[k] });
+        // «Disfrutados» = total del año (aceptados en DAN + ajuste manual). Se guarda solo el ajuste (previos).
+        const enDan = await aprobadosVacDAN(env, n, anio);
+        const previosAntes = antes.previos || 0;
+        const viejo = { vacaciones: antes.vacaciones ?? vacDefecto(env), arrastre: antes.arrastre || 0, disfrutados: +(enDan + previosAntes).toFixed(2) };
+        const disfr = v.disfrutados == null || v.disfrutados === "" ? viejo.disfrutados : num(v.disfrutados, 0, 400);
+        const nuevo = { ...antes, vacaciones: num(v.vacaciones, 0, 60), arrastre: num(v.arrastre, -60, 60), previos: +(disfr - enDan).toFixed(2) };
+        const despues = { vacaciones: nuevo.vacaciones, arrastre: nuevo.arrastre, disfrutados: disfr };
+        for (const k of ["vacaciones", "arrastre", "disfrutados"]) if (despues[k] !== viejo[k]) cambios.push({ persona: n, campo: k, antes: viejo[k], despues: despues[k] });
         cfg.personas[anio][n] = nuevo;
       }
     }
@@ -285,7 +295,7 @@ export async function ajustes(env, user, b = {}) {
   for (const n of empleados(env)) {
     const p = cfg.personas[anio]?.[n] || {};
     const v = (await saldo(env, n, anio)).tipos?.find((t) => t.id === "vacaciones") || {};
-    personas.push({ user: n, vacaciones: p.vacaciones ?? vacDefecto(env), arrastre: p.arrastre || 0, previos: p.previos || 0, aprobados_dan: +((v.aprobados || 0) - (p.previos || 0)).toFixed(2), pendientes: v.pendientes || 0, quedan: v.disponibles });
+    personas.push({ user: n, vacaciones: p.vacaciones ?? vacDefecto(env), arrastre: p.arrastre || 0, disfrutados: v.aprobados || 0, ajuste: p.previos || 0, aprobados_dan: +((v.aprobados || 0) - (p.previos || 0)).toFixed(2), pendientes: v.pendientes || 0, quedan: v.disponibles });
   }
   const historial = ((await env.DAN_KV.get("rrhh:ajustes:log", "json")) || []).filter((x) => x.anio === anio).slice(-40).reverse();
   return { resultado: { anio, tipos: cfg.tipos, personas, historial, por_defecto: vacDefecto(env) } };
