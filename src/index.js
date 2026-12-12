@@ -355,6 +355,13 @@ async function chat(request, env, user, ctx) {
       }
       if (block.name === TOOL_AVERIAS.name) {
         const out = await averiasTool(env, block.input, user).catch((e) => ({ error: e.message }));
+        if (!out.error && block.input?.accion === "crear") {
+          const a = out.resultado;
+          const r = await enviarPush(env, "todos", { title: tituloAviso(a), body: [a.descripcion, a.cliente].filter(Boolean).join(" · ").slice(0, 160), url: "/?averias=1", tag: "averia-" + a.id }).catch(() => ({ enviados: 0 }));
+          out.resultado.avisados = r.enviados;
+          out.resultado.nota = `Aviso enviado a ${r.enviados} móvil(es) con los avisos activados. Los demás la verán al abrir DAN.`;
+          acciones.push({ tipo: "averia_creada", titulo: a.titulo });
+        }
         if (!out.error && block.input?.accion === "aceptar") {
           const tel = telWhatsApp(out.resultado.telefono);
           acciones.push({ tipo: "averia", titulo: out.resultado.titulo, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` : "" });

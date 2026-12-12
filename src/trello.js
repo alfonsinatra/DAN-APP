@@ -162,13 +162,19 @@ export const TOOL_AVERIAS = {
   description:
     "Averías pendientes del tablero de Trello. listar: las averías sin asignar (léelas cortas: dónde y qué pasa, y pregunta si va a ir a alguna). " +
     "aceptar: cuando el técnico diga que va a una, se la asigna a él en Trello (con el id de listar). Después pregúntale si quiere avisar al cliente de que va de camino: " +
-    "la app le muestra un botón de WhatsApp con el mensaje ya escrito. en_curso: la avería que tiene asignada ahora. soltar: si se equivocó y no va.",
+    "la app le muestra un botón de WhatsApp con el mensaje ya escrito. en_curso: la avería que tiene asignada ahora. soltar: si se equivocó y no va. " +
+    "crear: da de alta una avería nueva en Trello (en pendientes) con cliente, teléfono, dirección y descripción, y avisa al momento a todos los técnicos. Solo después de confirmar el resumen.",
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["accion", "id", "minutos"],
+    required: ["accion"],
     properties: {
-      accion: { type: "string", enum: ["listar", "aceptar", "en_curso", "soltar"] },
+      accion: { type: "string", enum: ["listar", "aceptar", "en_curso", "soltar", "crear"] },
+      cliente: { type: "string", description: "crear: cliente o nombre (obligatorio)" },
+      telefono: { type: "string", description: "crear: teléfono de contacto, vacío si no se sabe" },
+      direccion: { type: "string", description: "crear: dirección completa con población (obligatorio)" },
+      descripcion: { type: "string", description: "crear: qué le pasa a la puerta, redactado claro (obligatorio)" },
+      urgente: { type: "boolean", description: "crear: true si es urgente" },
       id: { type: "string", description: "aceptar: id de la avería (de listar). Vacío en el resto." },
       minutos: { type: ["integer", "null"], description: "aceptar: en cuántos minutos llega, si lo dice. null si no." },
     },
@@ -180,6 +186,7 @@ export async function averiasTool(env, input, user) {
   if (acc === "en_curso") return { resultado: (await averiaActiva(env, user)) || { nada: "No tienes ninguna avería asignada desde DAN." } };
   if (acc === "soltar") return { resultado: await soltarAveria(env, user) };
   if (acc === "aceptar") return aceptarAveria(env, input.id, user, input.minutos);
+  if (acc === "crear") return crearAveria(env, input, user);
   const p = await averiasPendientes(env);
   if (!p.ok) return { error: p.motivo };
   return { resultado: { n: p.averias.length, averias: p.averias.slice(0, 15).map(({ url, etiquetas, tomada_por, ...a }) => a) } };
@@ -187,4 +194,24 @@ export async function averiasTool(env, input, user) {
 
 export function textoDeCamino(user, a, minutos) {
   return `Hola, soy ${user} de DOTICS Automatismos. Voy de camino${a.direccion ? " a " + a.direccion : ""} por la avería que nos comunicó${minutos ? `, llegaré en unos ${minutos} minutos` : ""}. Un saludo.`;
+}
+
+// Alta de una avería desde DAN: tarjeta en la primera lista de pendientes, con el mismo formato que usa la oficina
+export async function crearAveria(env, d, user) {
+  if (!trelloConfigurado(env)) return { error: "Trello no está conectado." };
+  const faltan = [["cliente", "cliente"], ["direccion", "dirección"], ["descripcion", "descripción de la avería"]].filter(([k]) => !String(d?.[k] || "").trim()).map(([, v]) => v);
+  if (faltan.length) return { error: `Faltan datos: ${faltan.join(", ")}. Pídeselos.` };
+  const e = await estructura(env);
+  if (!e.ok) return { error: e.motivo };
+  const lista = e.pendientes[0];
+  const cl = String(d.cliente).trim(), dir = String(d.direccion).trim();
+  const name = `${d.urgente ? "🚨 URGENTE · " : ""}AVERÍA: ${cl.toUpperCase()}. ${dir.toUpperCase()}`.slice(0, 200);
+  const desc = `- CLIENTE/NOMBRE: ${cl}\n- TELÉFONO DE CONTACTO: ${String(d.telefono || "").trim()}\n- DIRECCIÓN COMPLETA: ${dir}\n- DESCRIPCIÓN DE LA AVERÍA: ${String(d.descripcion).trim()}\n- OTRA INFORMACIÓN DE INTERES: Creada desde D.A.N. por ${user}`;
+  const card = await t(env, "/cards", { method: "POST", params: { idList: lista.id, name, desc, pos: "top" } });
+  // Se marca como vista para que el aviso de 5 minutos no la repita (el aviso se manda ya desde el servidor)
+  if (env.DAN_KV) {
+    const v = (await env.DAN_KV.get("trello:vistas", "json").catch(() => null)) || [];
+    await env.DAN_KV.put("trello:vistas", JSON.stringify([...v, card.id].slice(-500)));
+  }
+  return { resultado: { ...resumen(card, e.pendientes), lista: lista.nombre, creada_por: user, nueva: true } };
 }

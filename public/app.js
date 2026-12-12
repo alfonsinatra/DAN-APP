@@ -706,12 +706,14 @@ function pintarAverias(d) {
         <div>${e(a.descripcion || a.titulo)}</div><div class="small">${e(a.cliente || "")}${a.cliente ? " · " : ""}${haceCuanto(a.creada)}${a.telefono ? " · 📞 " + e(a.telefono) : ""}</div>
         <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}</div></div>`).join("")
         : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +
+    `<button class="btn agenda-btn av-nueva">➕ Dar de alta una avería</button>` +
     (push && Notification.permission !== "granted" ? `<button class="btn agenda-btn av-push">🔔 Activar avisos de averías nuevas</button>` : "");
   const b = $("averiasBody");
   b.querySelectorAll(".av-voy").forEach((x) => (x.onclick = () => elegirMinutos(x, (min) => aceptar(x.closest(".averia").dataset.id, min))));
   b.querySelector(".av-parte")?.addEventListener("click", () => { $("averiasPanel").classList.add("hidden"); send("Quiero hacer el parte de la avería en curso."); });
   b.querySelector(".av-soltar")?.addEventListener("click", async () => { await api("/api/averias/soltar", {}).catch(() => {}); cargarAverias(true); });
   b.querySelector(".av-push")?.addEventListener("click", activarPush);
+  b.querySelector(".av-nueva")?.addEventListener("click", () => { $("averiasPanel").classList.add("hidden"); send("Quiero dar de alta una avería nueva."); });
 }
 function elegirMinutos(btn, fn) {
   const cont = btn.closest(".av-acc");
