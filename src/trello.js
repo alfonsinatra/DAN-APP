@@ -151,7 +151,68 @@ export async function aceptarAveria(env, id, user, minutos) {
     .catch((x) => avisos.push("no se pudo comentar: " + x.message));
   const a = resumen(card, e.pendientes.concat(e.en_curso ? [e.en_curso] : []));
   if (env.DAN_KV) await env.DAN_KV.put(`averia:activa:${norm(user)}`, JSON.stringify({ ...a, aceptada: new Date().toISOString() }), { expirationTtl: TTL_ACTIVA });
+  await registrarAveria(env, "aceptada", a, user).catch(() => {});
   return { resultado: { ...a, asignada_a: user, movida_a: e.en_curso?.nombre || "", avisos } };
+}
+
+// Registro mensual de averías para las estadísticas del administrador: creada, aceptada, resuelta, anulada, devuelta
+export async function registrarAveria(env, accion, a, user, extra = {}) {
+  if (!env.DAN_KV) return;
+  const fecha = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+  const key = `reg:averia:${fecha.slice(0, 7)}`;
+  const l = (await env.DAN_KV.get(key, "json").catch(() => null)) || [];
+  l.push({ fecha, accion, id: a?.id || "", titulo: String(a?.titulo || "").slice(0, 120), direccion: String(a?.direccion || "").slice(0, 120), tecnico: user, ...extra });
+  await env.DAN_KV.put(key, JSON.stringify(l.slice(-3000)), { expirationTtl: 60 * 60 * 24 * 800 });
+}
+export async function resumenAverias(env, meses = 1) {
+  const out = [];
+  const d = new Date();
+  for (let i = 0; i < meses; i++) {
+    const m = new Date(d.getFullYear(), d.getMonth() - i, 15).toISOString().slice(0, 7);
+    out.push(...((await env.DAN_KV.get(`reg:averia:${m}`, "json").catch(() => null)) || []));
+  }
+  const cuenta = (acc) => out.filter((x) => x.accion === acc).length;
+  const porTec = {};
+  for (const x of out.filter((x) => x.accion === "resuelta")) porTec[x.tecnico] = (porTec[x.tecnico] || 0) + 1;
+  return { meses, creadas_desde_dan: cuenta("creada"), aceptadas: cuenta("aceptada"), resueltas: cuenta("resuelta"), anuladas: cuenta("anulada"), devueltas: cuenta("devuelta"),
+    resueltas_por_tecnico: porTec, anuladas_detalle: out.filter((x) => x.accion === "anulada").slice(-15).reverse().map(({ fecha, titulo, direccion, tecnico, motivo }) => ({ fecha, titulo, direccion, anulada_por: tecnico, motivo })) };
+}
+
+// Anular: el cliente la cancela, ya se la han arreglado, etc. Etiqueta ANULADA, comentario con el motivo,
+// a la lista ANULADAS (si existe) o a RESUELTAS, y deja de salir en DAN. No es lo mismo que "Ya no voy".
+export async function anularAveria(env, id, motivo, user) {
+  if (!trelloConfigurado(env)) return { error: "Trello no está conectado." };
+  if (!String(motivo || "").trim()) return { error: "Falta el motivo de la anulación. Pregúntaselo." };
+  if (!id) { const a = await averiaActiva(env, user); id = a?.id; }
+  if (!/^[a-f0-9]{24}$/.test(String(id || ""))) return { error: "No sé qué avería anular: usa listar para ver su id." };
+  const e = await estructura(env);
+  if (!e.ok) return { error: e.motivo };
+  const card = await t(env, `/cards/${id}`, { params: { fields: "name,desc,idList,shortUrl,labels,idBoard" } });
+  const tomada = env.DAN_KV ? await env.DAN_KV.get(`averia:tomada:${id}`) : null;
+  const listas = await t(env, `/boards/${e.tablero.id}/lists`, { params: { fields: "name", filter: "open" } }).catch(() => []);
+  const destino = listas.find((l) => contiene(l.name, ["ANULAD", "CANCELAD"])) || e.hechas;
+  const etiqueta = await etiquetaNombre(env, e.tablero.id, "ANULADA", "black").catch(() => null);
+  const nombre = `❌ ANULADA · ${String(card.name || "").replace(PREFIJO_TEC, "").replace(/^❌ ANULADA · /, "")}`.slice(0, 250);
+  await t(env, `/cards/${id}`, { method: "PUT", params: { name: nombre, ...(destino ? { idList: destino.id, pos: "top" } : {}) } });
+  if (etiqueta && !(card.labels || []).some((l) => l.id === etiqueta)) await t(env, `/cards/${id}/idLabels`, { method: "POST", params: { value: etiqueta } }).catch(() => {});
+  await t(env, `/cards/${id}/actions/comments`, { method: "POST", params: { text: `❌ Anulada por ${user} desde D.A.N. a las ${hora()}. Motivo: ${String(motivo).trim()}` } }).catch(() => {});
+  if (env.DAN_KV) {
+    await env.DAN_KV.delete(`averia:tomada:${id}`).catch(() => {});
+    for (const u of new Set([user, tomada].filter(Boolean))) {
+      const a = await averiaActiva(env, u);
+      if (a?.id === id) await env.DAN_KV.delete(`averia:activa:${norm(u)}`).catch(() => {});
+    }
+  }
+  const r = resumen(card, e.pendientes.concat(e.en_curso ? [e.en_curso] : []));
+  await registrarAveria(env, "anulada", r, user, { motivo: String(motivo).trim().slice(0, 200), tenia_tecnico: tomada || "" }).catch(() => {});
+  return { resultado: { titulo: r.titulo, direccion: r.direccion, motivo, movida_a: destino?.nombre || destino?.name || "", tenia_tecnico: tomada || "" } };
+}
+
+async function etiquetaNombre(env, idBoard, nombre, color) {
+  const ls = await t(env, `/boards/${idBoard}/labels`, { params: { fields: "name,color", limit: "100" } });
+  const ya = ls.find((l) => norm(l.name) === nombre);
+  if (ya) return ya.id;
+  return (await t(env, "/labels", { method: "POST", params: { name: nombre, color, idBoard } })).id;
 }
 
 // Al enviar el parte de la avería en curso: comentario con el número y, si está finalizado, a la lista de hechas
@@ -162,6 +223,8 @@ export async function cerrarConParte(env, user, { numero, estado, drive }) {
   await t(env, `/cards/${a.id}/actions/comments`, { method: "POST", params: { text: `✅ Parte ${numero} enviado por ${user} desde D.A.N. Estado: ${estado}.${drive ? `\n${drive}` : ""}` } }).catch(() => {});
   if (estado === "Finalizado" && e?.hechas) await t(env, `/cards/${a.id}`, { method: "PUT", params: { idList: e.hechas.id, pos: "top" } }).catch(() => {});
   await env.DAN_KV.delete(`averia:activa:${norm(user)}`).catch(() => {});
+  await env.DAN_KV.delete(`averia:tomada:${a.id}`).catch(() => {});
+  await registrarAveria(env, estado === "Finalizado" ? "resuelta" : "parte", a, user, { parte: numero, estado }).catch(() => {});
   return { id: a.id, titulo: a.titulo };
 }
 
@@ -177,6 +240,7 @@ export async function soltarAveria(env, user) {
     if (card) await t(env, `/cards/${a.id}`, { method: "PUT", params: { name: String(card.name).replace(PREFIJO_TEC, ""), ...(e?.pendientes?.[0] ? { idList: e.pendientes[0].id, pos: "top" } : {}) } }).catch(() => {});
     await t(env, `/cards/${a.id}/actions/comments`, { method: "POST", params: { text: `↩️ ${user} ya no va. Vuelve a pendientes (desde D.A.N. a las ${hora()}).` } }).catch(() => {});
   }
+  await registrarAveria(env, "devuelta", a, user).catch(() => {});
   return { ok: true, titulo: a.titulo, devuelta: true };
 }
 
@@ -213,6 +277,8 @@ export const TOOL_AVERIAS = {
     "Averías pendientes del tablero de Trello. listar: las averías sin asignar (léelas cortas: dónde y qué pasa, y pregunta si va a ir a alguna). " +
     "aceptar: cuando el técnico diga que va a una, se la asigna a él en Trello (con el id de listar). Después pregúntale si quiere avisar al cliente de que va de camino: " +
     "la app le muestra un botón de WhatsApp con el mensaje ya escrito. en_curso: la avería que tiene asignada ahora. soltar: si se equivocó y no va. " +
+    "anular: cuando la avería ya no hay que hacerla (el cliente cancela, se la arreglaron otros, duplicada...): pide el motivo y confirma antes; usa el id de listar (sirve para pendientes y en curso). " +
+    "OJO: 'soltar' es solo 'ya no voy yo' (vuelve a pendientes para otro); 'anular' la quita del todo. " +
     "avisar_cliente: cuando, tras aceptar, el técnico diga que SÍ quiere avisar al cliente; prepara el WhatsApp de 'voy de camino' (en modo conducción se abre solo). " +
     "crear: da de alta una avería nueva en Trello (en pendientes) con cliente, teléfono, dirección y descripción, y avisa al momento a todos los técnicos. Solo después de confirmar el resumen.",
   input_schema: {
@@ -220,7 +286,8 @@ export const TOOL_AVERIAS = {
     additionalProperties: false,
     required: ["accion"],
     properties: {
-      accion: { type: "string", enum: ["listar", "aceptar", "en_curso", "soltar", "crear", "avisar_cliente"] },
+      accion: { type: "string", enum: ["listar", "aceptar", "en_curso", "soltar", "anular", "crear", "avisar_cliente"] },
+      motivo: { type: "string", description: "anular: por qué se anula (el cliente la cancela, ya está arreglada, duplicada...)" },
       cliente: { type: "string", description: "crear: cliente o nombre (obligatorio)" },
       telefono: { type: "string", description: "crear: teléfono de contacto, vacío si no se sabe" },
       direccion: { type: "string", description: "crear: dirección completa con población (obligatorio)" },
@@ -240,6 +307,7 @@ export async function averiasTool(env, input, user) {
   if (acc === "soltar") return { resultado: await soltarAveria(env, user) };
   if (acc === "aceptar") return aceptarAveria(env, input.id, user, input.minutos);
   if (acc === "crear") return crearAveria(env, input, user);
+  if (acc === "anular") return anularAveria(env, input.id, input.motivo, user);
   if (acc === "avisar_cliente") {
     const a = await averiaActiva(env, user);
     if (!a) return { error: "No tienes ninguna avería asignada." };
@@ -248,7 +316,8 @@ export async function averiasTool(env, input, user) {
   }
   const p = await averiasPendientes(env);
   if (!p.ok) return { error: p.motivo };
-  return { resultado: { n: p.averias.length, averias: p.averias.slice(0, 15).map(({ url, etiquetas, tomada_por, ...a }) => a) } };
+  const limpiar = ({ url, etiquetas, tomada_por, ...a }) => a;
+  return { resultado: { n: p.averias.length, averias: p.averias.slice(0, 15).map(limpiar), en_curso: (p.en_curso || []).slice(0, 15).map(limpiar) } };
 }
 
 export function textoDeCamino(user, a, minutos) {
@@ -275,7 +344,9 @@ export async function crearAveria(env, d, user) {
     const v = (await env.DAN_KV.get("trello:vistas", "json").catch(() => null)) || [];
     await env.DAN_KV.put("trello:vistas", JSON.stringify([...v, card.id].slice(-500)));
   }
-  return { resultado: { ...resumen(card, e.pendientes), lista: lista.nombre, creada_por: user, nueva: true } };
+  const res = resumen(card, e.pendientes);
+  await registrarAveria(env, "creada", res, user).catch(() => {});
+  return { resultado: { ...res, lista: lista.nombre, creada_por: user, nueva: true } };
 }
 
 // Etiqueta de color en Trello: URGENTE (roja) o NORMAL (verde). Si no existe en el tablero, se crea.

@@ -93,6 +93,7 @@
     <button data-a="donde">📍 <span>¿Dónde está…?</span></button>
     <button data-a="agenda">📅 <span>Agenda de todos hoy</span></button>
     <button data-a="horas">⏱️ <span>Horas por técnico (mes)</span></button>
+    <button data-a="averias">🔧 <span>Averías del mes (resueltas, anuladas…)</span></button>
     <button data-a="margen">📈 <span>Margen real por obra</span></button>
     <button data-a="pendientes">⚠️ <span>Presupuestos sin respuesta</span></button>
     <button data-a="recordatorios">🔔 <span>Recordatorios de todos</span></button>
@@ -107,8 +108,10 @@
       <b>🔧 Averías pendientes</b>
       <button id="averiasClose" class="icon-btn" aria-label="Cerrar">✕</button>
     </div>
-    <div id="averiasBody" class="stats-body"></div>
+    <button id="avHablar" class="av-hablar"><span class="av-mic">🎙️</span><span id="avHablarTxt">HÁBLALE A DAN</span></button>
+    <div class="av-ejemplo">Di por ejemplo: «voy a la de Severo Ochoa», «anula la urgente, ya se la han arreglado» o «da de alta una avería».</div>
     <div id="averiasMsg" class="stats-msg"></div>
+    <div id="averiasBody" class="stats-body"></div>
   </section>
   <section id="statsPanel" class="stats-panel hidden" aria-label="Estadísticas">
     <div class="stats-head">

@@ -77,6 +77,7 @@ Con la herramienta averias ves las averías pendientes del tablero de Trello (si
 - Después de aceptarla: confirma en una frase que se la has asignado y pregunta "¿Quieres avisar al cliente de que vas de camino? ¿En cuántos minutos llegas?". Si dice que sí, llama a avisar_cliente (con los minutos si los dice) y di "Te abro WhatsApp con el mensaje, solo tienes que pulsar enviar." Si no hay teléfono, díselo.
 - Si la herramienta dice que ya la ha cogido otro, díselo y ofrece las demás.
 - Al terminar el trabajo, cuando pida el parte, usa los datos de la avería en curso.
+- Anular ("anula la avería de Rivas", "el cliente ya no quiere", "se la han arreglado otros"): no es lo mismo que "ya no voy". Pide el motivo si no lo ha dicho, confirma en una frase ("¿Anulo la avería de Calle Pez 4 por: el cliente la cancela?") y llama a anular. "Ya no voy" o "no puedo ir" es soltar: vuelve a pendientes para otro técnico. Si hay duda entre las dos, pregunta.
 - Dar de alta una avería nueva ("apunta una avería", "ha llamado un cliente"): saca cliente, teléfono, dirección completa con población y qué le pasa. Pide lo que falte en una sola pregunta (el teléfono es opcional pero pídelo). Haz un resumen de una o dos líneas y pregunta "¿La doy de alta y aviso a todos?". Si confirma, llama a crear. Después di que está en Trello y a cuántos móviles ha llegado el aviso. Si es urgente, márcalo.
 
 ## Recordatorios privados

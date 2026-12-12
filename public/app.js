@@ -39,6 +39,8 @@ function setMode(m) {
   if (sb) sb.classList.toggle("hidden", m !== "speaking");
   stage.className = "stage " + m;
   stateLabel.textContent = LABELS[m];
+  const ah = document.getElementById("avHablar");
+  if (ah) { ah.classList.toggle("on", m === "listening"); document.getElementById("avHablarTxt").textContent = m === "listening" ? "ESCUCHANDO… (toca para parar)" : m === "thinking" ? "PENSANDO…" : m === "speaking" ? "DAN HABLANDO… (toca para contestar)" : "HÁBLALE A DAN"; }
   const ch = document.getElementById("condHablar");
   if (ch) { ch.classList.toggle("on", m === "listening"); ch.querySelector("span").textContent = m === "listening" ? "ESCUCHANDO… (toca para parar)" : m === "thinking" ? "PENSANDO…" : m === "speaking" ? "HABLANDO… (toca para callar)" : "HABLAR"; }
 }
@@ -380,6 +382,7 @@ async function cargarStats(dias) {
 // Menú desplegable de funciones de CEO (solo administrador)
 const CEO_PREGUNTAS = {
   agenda: "¿Qué hay hoy en la agenda de todos? Dime quién va a cada sitio y qué está sin asignar.",
+  averias: "¿Cómo van las averías este mes? Cuántas se han creado, resuelto, devuelto y anulado, quién ha resuelto más y por qué se han anulado.",
   horas: "¿Cuántas horas ha hecho cada técnico este mes según los partes?",
   margen: "¿Qué margen real llevamos en cada obra?",
   pendientes: "¿Qué presupuestos siguen pendientes de respuesta y desde cuándo?",
@@ -676,6 +679,7 @@ async function cargarAverias(abrir = false) {
     localStorage.setItem("dan_av_vistas", JSON.stringify((d.averias || []).map((a) => a.id)));
     if (!primera && nuevas.length && !abrir) avisoNuevas(nuevas);
     if (abrir || !$("averiasPanel").classList.contains("hidden")) pintarAverias(d);
+    if (leerAlPintar) { leerAlPintar = false; conversa = true; if (store.voice) speak(textoAveriasVoz(d)); else startListening(true); }
     const empty = log.querySelector(".empty");
     if (d.activa && empty && !log.querySelector(".averia-curso")) {
       const box = document.createElement("div");
@@ -700,31 +704,73 @@ function avisoNuevas(nuevas) {
   const leer = nuevas.filter((a) => a.urgente || store.conduccion);
   if (leer.length && store.voice && mode === "idle") speak(leer.map((a) => `${a.urgente ? "Atención, avería urgente" : "Nueva avería"} en ${a.direccion || a.cliente || a.titulo}.`).join(" ") + (store.conduccion ? " ¿Vas a ir?" : ""));
 }
-function abrirAverias() { releaseMic(); $("averiasPanel").classList.remove("hidden"); $("averiasBody").innerHTML = "Cargando…"; $("averiasMsg").textContent = ""; cargarAverias(true); }
+// El panel no corta la voz: al abrirlo DAN lee las averías y abre el micrófono para contestar (manos libres).
+let leerAlPintar = false;
+function abrirAverias() { stopSpeaking(); $("averiasPanel").classList.remove("hidden"); $("averiasBody").innerHTML = "Cargando…"; $("averiasMsg").textContent = ""; leerAlPintar = true; cargarAverias(true); }
+function textoAveriasVoz(d) {
+  const L = (d.averias || []);
+  let t = d.activa ? `Tienes asignada la avería de ${d.activa.direccion || d.activa.titulo}. ` : "";
+  if (!d.ok) return t + "Ahora mismo no puedo leer Trello.";
+  if (!L.length) return t + "No hay averías pendientes. Si quieres dar de alta una, dímelo.";
+  t += L.length === 1 ? "Hay una avería pendiente: " : `Hay ${L.length} averías pendientes. `;
+  t += L.slice(0, 5).map((a, i) => `${L.length > 1 ? (i + 1) + ", " : ""}${a.urgente ? "urgente, " : ""}en ${a.direccion || a.cliente || a.titulo}: ${a.descripcion || ""}`.trim().replace(/[:\s]+$/, "") + ".").join(" ");
+  if (L.length > 5) t += ` Y ${L.length - 5} más en la pantalla.`;
+  return t + (L.length === 1 ? " ¿Vas a ir tú?" : " ¿Vas a ir a alguna?");
+}
+$("avHablar").onclick = () => {
+  if (mode === "speaking") { stopSpeaking(); startListening(true); return; }
+  conversa = true; startListening(false);
+};
 $("btnAverias").onclick = abrirAverias;
-$("averiasClose").onclick = () => $("averiasPanel").classList.add("hidden");
+$("averiasClose").onclick = () => { $("averiasPanel").classList.add("hidden"); if (!store.conduccion) releaseMic(); };
 const haceCuanto = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
 function pintarAverias(d) {
   const e = escapeHtml;
   const push = "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
   $("averiasBody").innerHTML =
     (d.activa ? `<div class="averia activa"><div class="av-tit">🚗 Vas tú (${e(store.name)}): ${e(d.activa.direccion || d.activa.titulo)}</div><div class="small">${e(d.activa.direccion || "")}</div>
-      <div class="av-acc"><button class="btn av-parte">📋 Hacer el parte</button><button class="btn av-soltar">Ya no voy</button></div></div>` : "") +
+      <div class="av-acc"><button class="btn av-parte">📋 Hacer el parte</button><button class="btn av-soltar">Ya no voy</button><button class="btn av-anular" data-id="${e(d.activa.id)}">❌ Anular</button></div></div>` : "") +
     (!d.ok ? `<div class="stat-line">⚠️ ${e(d.motivo || "Trello no disponible")}</div>` :
       (d.averias.length ? d.averias.map((a) => `<div class="averia ${a.urgente ? "urgente" : ""}" data-id="${e(a.id)}"><div class="av-tit">${a.urgente ? '<span class="prio urg">🚨 URGENTE</span> ' : '<span class="prio">🟢 NORMAL</span> '}${e(a.direccion || a.cliente || a.titulo)}</div>
         <div>${e(a.descripcion || a.titulo)}</div><div class="small">${e(a.cliente || "")}${a.cliente ? " · " : ""}${haceCuanto(a.creada)}${a.telefono ? " · 📞 " + e(a.telefono) : ""}</div>
-        <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}</div></div>`).join("")
+        <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}<button class="btn av-anular" data-id="${e(a.id)}" title="Anular">❌</button></div></div>`).join("")
         : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +
     `<button class="btn agenda-btn av-nueva">➕ Dar de alta una avería</button>` +
     ((d.en_curso || []).filter((a) => !d.activa || a.id !== d.activa.id).length ? `<h4 class="av-h">🚗 En curso</h4>` + d.en_curso.filter((a) => !d.activa || a.id !== d.activa.id).map((a) =>
-      `<div class="averia curso"><div class="av-tit">👷 ${e(a.tecnico || "¿?")} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div></div>`).join("") : "") +
+      `<div class="averia curso"><div class="av-tit">👷 ${e(a.tecnico || "¿?")} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div><div class="av-acc"><button class="btn av-anular" data-id="${e(a.id)}">❌ Anular</button></div></div>`).join("") : "") +
     (push && Notification.permission !== "granted" ? `<button class="btn agenda-btn av-push">🔔 Activar avisos de averías nuevas</button>` : "");
   const b = $("averiasBody");
   b.querySelectorAll(".av-voy").forEach((x) => (x.onclick = () => elegirMinutos(x, (min) => aceptar(x.closest(".averia").dataset.id, min))));
   b.querySelector(".av-parte")?.addEventListener("click", () => { $("averiasPanel").classList.add("hidden"); send("Quiero hacer el parte de la avería en curso."); });
   b.querySelector(".av-soltar")?.addEventListener("click", async () => { await api("/api/averias/soltar", {}).catch(() => {}); cargarAverias(true); });
   b.querySelector(".av-push")?.addEventListener("click", activarPush);
+  b.querySelectorAll(".av-anular").forEach((x) => (x.onclick = () => pedirMotivo(x)));
   b.querySelector(".av-nueva")?.addEventListener("click", () => { $("averiasPanel").classList.add("hidden"); send("Quiero dar de alta una avería nueva."); });
+}
+// Anular (el cliente cancela, se la arreglaron otros…): distinto de "Ya no voy", que la devuelve a pendientes
+function pedirMotivo(btn) {
+  const cont = btn.closest(".av-acc");
+  if (cont.parentNode.querySelector(".anular-sel")) return;
+  const sel = document.createElement("div");
+  sel.className = "anular-sel";
+  sel.innerHTML = `<span>¿Por qué se anula?</span><div class="anular-motivos">${["El cliente ya no la quiere", "Se la han arreglado otros", "Duplicada", "No era avería"].map((m) => `<button class="mini" data-m="${m}">${m}</button>`).join("")}</div>
+    <input class="anular-txt" placeholder="Otro motivo…" maxlength="200"><div class="av-acc"><button class="btn anular-ok">❌ Confirmar anulación</button><button class="btn anular-no">Cancelar</button></div>`;
+  const txt = sel.querySelector(".anular-txt");
+  sel.querySelectorAll(".anular-motivos button").forEach((b) => (b.onclick = () => { txt.value = b.dataset.m; }));
+  sel.querySelector(".anular-no").onclick = () => sel.remove();
+  sel.querySelector(".anular-ok").onclick = async () => {
+    const motivo = txt.value.trim();
+    if (!motivo) { txt.focus(); txt.placeholder = "Escribe o elige el motivo"; return; }
+    $("averiasMsg").textContent = "Anulándola…";
+    try {
+      const r = await api("/api/averias/anular", { id: btn.dataset.id, motivo });
+      const m = `❌ Avería anulada: ${r.direccion || r.titulo}. Motivo: ${motivo}.${r.movida_a ? ` En Trello está en "${r.movida_a}".` : ""}`;
+      $("averiasMsg").textContent = m;
+      history.push({ role: "assistant", content: m }); store.history = history; addMessage("assistant", m);
+    } catch (err) { $("averiasMsg").textContent = "⚠️ " + err.message; }
+    cargarAverias(true);
+  };
+  cont.after(sel);
 }
 function elegirMinutos(btn, fn) {
   const cont = btn.closest(".av-acc");
@@ -966,6 +1012,7 @@ async function send(text) {
   if (busy) return;
   if (!text && !pendingPhoto) return;
   stopSpeaking();
+  $("averiasPanel").classList.add("hidden"); // lo que se dice desde el panel de averías se contesta en la pantalla de DAN
   document.querySelectorAll(".quick").forEach((q) => q.remove());
   busy = true;
   setButtons(false);

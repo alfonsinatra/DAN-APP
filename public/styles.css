@@ -263,3 +263,14 @@ body.conduccion .state-label { font-size: 9px; letter-spacing: .14em; white-spac
 .cond-fila { display: flex; gap: 12px; }
 .cond-fila .cond-btn { flex: 1; }
 .cond-salir { background: none; border: 1px solid rgba(255, 255, 255, .25); color: #9fb7cc; border-radius: 12px; min-height: 44px; font-size: 14px; }
+
+/* Panel de averías manos libres */
+.av-hablar { display:flex; align-items:center; justify-content:center; gap:12px; width:100%; max-width:720px; margin:6px auto 4px; padding:18px; border-radius:18px; border:2px solid #3fd2ff; background:linear-gradient(180deg,#0b3a66,#072347); color:#e8f7ff; font:700 18px/1.2 inherit; letter-spacing:.06em; cursor:pointer; box-shadow:0 0 18px rgba(63,210,255,.35); }
+.av-hablar .av-mic { font-size:30px; }
+.av-hablar.on { border-color:#ff9a3c; box-shadow:0 0 26px rgba(255,154,60,.6); animation: avpulso 1.2s ease-in-out infinite; }
+@keyframes avpulso { 50% { transform: scale(1.02); } }
+.av-ejemplo { max-width:720px; margin:0 auto 8px; text-align:center; font-size:12px; opacity:.7; }
+.btn.av-anular { background:#3a0f16; border-color:#ff5a6e; color:#ffd5db; flex:0 0 auto; }
+.anular-sel { margin:8px 0 4px; padding:10px; border:1px solid #ff5a6e; border-radius:12px; background:rgba(58,15,22,.55); display:flex; flex-direction:column; gap:8px; }
+.anular-motivos { display:flex; flex-wrap:wrap; gap:6px; }
+.anular-txt { width:100%; box-sizing:border-box; padding:10px; border-radius:10px; border:1px solid #5b2a33; background:#120509; color:#fff; font:inherit; }

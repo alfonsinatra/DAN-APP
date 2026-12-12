@@ -16,6 +16,7 @@ import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "
 import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
 import { TOOL_MANUAL, manualesTool } from "./manuales.js";
 import { copiaSeguridad } from "./backup.js";
+import { anularAveria, resumenAverias } from "./trello.js";
 import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
 import { avisoReclamar, marcarReclamado, textoReclamar } from "./ceo.js";
@@ -104,6 +105,11 @@ export default {
         return json({ ...out.resultado, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, parseInt(b.minutos, 10) || null))}` : "" });
       }
       if (url.pathname === "/api/averias/soltar" && request.method === "POST") return json(await soltarAveria(env, user));
+      if (url.pathname === "/api/averias/anular" && request.method === "POST") {
+        const b = await request.json().catch(() => ({}));
+        const out = await anularAveria(env, String(b.id || ""), b.motivo, user).catch((e) => ({ error: e.message }));
+        return json(out.error ? { error: out.error } : out.resultado, out.error ? 400 : 200);
+      }
       if (url.pathname === "/api/averias/config") {
         if (!esAdmin(env, user)) return json({ error: "Solo para el administrador" }, 403);
         return json(trelloConfigurado(env) ? await estructura(env, true).catch((e) => ({ ok: false, motivo: e.message })) : { ok: false, motivo: "Faltan TRELLO_KEY y TRELLO_TOKEN en Cloudflare." });

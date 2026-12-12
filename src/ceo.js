@@ -8,6 +8,7 @@ import { resumenEncuestas, encuestasRango } from "./encuesta.js";
 import { mantenimientosPendientes } from "./servicio.js";
 import { leerAgenda } from "./agenda.js";
 import { EMPRESAS } from "./empresas.js";
+import { resumenAverias } from "./trello.js";
 
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -169,13 +170,13 @@ export const TOOL_EMPRESA = {
     "Úsala para preguntas como '¿cuánto hemos presupuestado a Serveo este año?', '¿qué presupuestos siguen pendientes?', '¿cuántas horas ha hecho Vasyl este mes?', " +
     "'el presupuesto DAN-DOT-0005 lo han aceptado', '¿qué margen real hemos sacado en la obra de Serveo?' (margen_obras) " +
     "o 'el parte DAN-PT-DOT-0003 es del presupuesto DAN-DOT-0005 y llevó 120 € de material' (vincular_parte, con numero = presupuesto). " +
-    "encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. Los importes son sin IVA.",
+    "averias: averías del mes (creadas, aceptadas, resueltas, anuladas con motivo, devueltas). encuestas: valoraciones de los clientes (media, por técnico, notas bajas). reclamar: texto para reclamar un presupuesto sin respuesta (numero) y lo marca como reclamado. Los importes son sin IVA.",
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: ["accion", "desde", "hasta", "texto", "numero", "estado", "parte", "coste_material"],
     properties: {
-      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte", "encuestas", "reclamar"] },
+      accion: { type: "string", enum: ["presupuestos", "partes", "horas_tecnicos", "cambiar_estado", "margen_obras", "vincular_parte", "encuestas", "reclamar", "averias"] },
       desde: { type: "string", description: "AAAA-MM-DD. Por defecto el 1 de enero del año actual." },
       hasta: { type: "string", description: "AAAA-MM-DD. Por defecto hoy." },
       texto: { type: "string", description: "Filtro opcional: cliente, técnico, empresa (DOTICS/NANS), estado o palabra del título. Vacío = todo." },
@@ -198,6 +199,7 @@ export async function datosEmpresa(env, input, user) {
   if (input?.accion === "cambiar_estado") return cambiarEstado(env, input.numero, norm(input.estado));
   if (input?.accion === "vincular_parte") return vincularParte(env, input.parte, input.numero, input.coste_material);
   if (input?.accion === "encuestas") return { resultado: await resumenEncuestas(env, 6) };
+  if (input?.accion === "averias") return { resultado: { ...(await resumenAverias(env, 1)), nota: "Mes en curso. Solo cuenta lo hecho desde DAN (crear, aceptar, resolver con parte, anular, devolver)." } };
   if (input?.accion === "reclamar") return reclamarUno(env, input.numero);
   if (input?.accion === "margen_obras") {
     const r = await margenObras(env, desde, hasta, input?.texto);
