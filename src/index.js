@@ -477,7 +477,7 @@ async function chat(request, env, user, ctx) {
   const horaTxt = ahora.toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false });
   const dinamico = `Estás hablando con el técnico ${user}. Hoy es ${fechaTxt}; son las ${horaTxt} y pico (Madrid).` +
     (activa ? `\n\nAvería en curso de este técnico (aceptada desde Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, descripcion: activa.descripcion })}. Si pide hacer el parte, usa estos datos (cliente, dirección, teléfono, avería) y pregunta solo lo que falte.` : "") + instruccionIdioma(idiomaU);
-  const system = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }, { type: "text", text: dinamico }];
+  const system = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: dinamico }];
   const tools = [
     { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
     TOOL_PRESUPUESTO,

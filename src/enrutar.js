@@ -9,7 +9,7 @@ export const ESCALAR = "[[SONNET]]";
 const COMPLEJO = /presupuest|subcontrat|\bpartes?\b|partida|margen|cuadro|placa|fotoc[eé]lula|motor|final(es)? de carrera|encoder|program|error|\bno (abre|cierra|funciona|va|arranca|para)\b|falla|fallo|pita|parpade|manual|esquema|conect(o|ar)|cablea|configur|ajust|\bc[oó]mo (se|hago|hacer|puedo|conecto|cambio|pongo)\b|\bpor qu[eé]\b|ley|convenio|legal|correo|e-?mail|\bmail\b|redact|carta|contrato|buscar? en internet|precio|cu[aá]nto cuesta|tarifa|factura|foto|imagen|pdf|cliente nuevo|instalaci[oó]n nueva|estelorder|stelorder/i;
 
 // Intenciones sencillas (datos y gestiones con herramienta)
-const SENCILLO = /fich(o|ar|aje|ajes)|\b(entrada|salida)\b|vacaciones|d[ií]as (libres|que me quedan)|permiso|\bbaja\b|qu[eé] tengo (hoy|mañana)|mi d[ií]a|agenda|recordatorio|recu[eé]rdame|ap[uú]ntame|d[oó]nde est[aá]|ubicaci[oó]n|aver[ií]as?\b|en curso|ya no voy|voy de camino|estad[ií]stic|cu[aá]nt[oa]s|horas|gastos?|ticket|monedero|saldo|carolina|avisos|m[uú]sica|canci[oó]n|spotify|\bpon (a|el|la|una|un|m[uú]sica|algo)\b|p[aá]ra(la)? (la )?m[uú]sica|siguiente|volumen|mantenimientos?|encuestas?|reseñas?|personal|plantilla|documentos? (caduca|que caducan)|caducan|plataformas|qu[eé] hora|qu[eé] d[ií]a|gracias|vale|ok|perfecto|de acuerdo|s[ií],? (adelante|confirma|vale|hazlo|env[ií]a)|no,? (gracias|d[eé]jalo)/i;
+const SENCILLO = /fich(o|ar|aje|ajes)|\b(entrada|salida)\b|vacaciones|d[ií]as (libres|que me quedan)|permiso|\bbaja\b|qu[eé] tengo (hoy|mañana)|mi d[ií]a|agenda|recordatorio|recu[eé]rdame|ap[uú]ntame|d[oó]nde est[aá]|localiza|por d[oó]nde (anda|va)|ubicaci[oó]n|aver[ií]as?\b|en curso|ya no voy|voy de camino|estad[ií]stic|cu[aá]nt[oa]s|horas|gastos?|ticket|monedero|saldo|carolina|avisos|m[uú]sica|canci[oó]n|spotify|\bpon (a|el|la|una|un|m[uú]sica|algo)\b|p[aá]ra(la)? (la )?m[uú]sica|siguiente|volumen|mantenimientos?|encuestas?|reseñas?|personal|plantilla|documentos? (caduca|que caducan)|caducan|plataformas|qu[eé] hora|qu[eé] d[ií]a|gracias|vale|ok|perfecto|de acuerdo|s[ií],? (adelante|confirma|vale|hazlo|env[ií]a)|no,? (gracias|d[eé]jalo)/i;
 
 // Si DAN estaba con algo complejo (p. ej. preguntando datos de un presupuesto), se sigue en Sonnet
 const CONTEXTO_COMPLEJO = /presupuest|subcontrat|parte de trabajo|\bparte\b|partida|margen|precio|firma del cliente/i;
@@ -35,10 +35,11 @@ export const INSTRUCCION_HAIKU = `\n\nIMPORTANTE (modo rápido): si para contest
 
 // Caché del prompt: un punto en la última herramienta, otro en la parte fija del system
 // y otro en el último bloque del último mensaje (se quita de los anteriores: máximo 4 puntos).
-const CC = { type: "ephemeral" };
+const CC = { type: "ephemeral" }; // 5 min: la conversación en curso
+export const CC_1H = { type: "ephemeral", ttl: "1h" }; // 1 hora: herramientas y prompt fijo (lo comparte todo el equipo en horario de trabajo)
 export function conCache(params) {
   const p = { ...params };
-  if (Array.isArray(p.tools) && p.tools.length) p.tools = p.tools.map((t, i) => (i === p.tools.length - 1 ? { ...t, cache_control: CC } : t));
+  if (Array.isArray(p.tools) && p.tools.length) p.tools = p.tools.map((t, i) => (i === p.tools.length - 1 ? { ...t, cache_control: CC_1H } : t));
   if (Array.isArray(p.messages) && p.messages.length) {
     p.messages = p.messages.map((m, i) => {
       const ultimo = i === p.messages.length - 1;
