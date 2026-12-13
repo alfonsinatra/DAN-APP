@@ -11,7 +11,7 @@ import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
-import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras } from "./ceo.js";
+import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras, informeMensualCEO, cronInformeMensual } from "./ceo.js";
 import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "./servicio.js";
 import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
 import { TOOL_MANUAL, manualesTool } from "./manuales.js";
@@ -27,7 +27,7 @@ import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJust
 import { TOOL_MUSICA, musicaTool, puedeSpotify, spotifyConfigurado, conectado as spotifyConectado, urlConectar as urlSpotify, callbackSpotify, desconectar as desconectarSpotify, reanudar as reanudarSpotify } from "./spotify.js";
 import { TOOL_GASTOS, gastosTool, misGastos, leerTicket, subirTicket, anularTicket, archivoTicket, equipoGastos, reembolsar as reembolsarGasto, informeGastos, cronGastos, pdfGastos } from "./gastos.js";
 import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
-import { conPersonal, sesionValida, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
+import { conPersonal, sesionValida, puestoDe, PUESTOS, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
 import { IDIOMAS, idiomaDe, instruccionIdioma } from "./idioma.js";
 import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
@@ -55,6 +55,8 @@ export default {
       ctx.waitUntil(cronFichajes(env).catch((e) => console.error("Fichajes", e?.message)));
       // Gastos: el día 1 por la mañana, informe del mes anterior a Sandra
       ctx.waitUntil(cronGastos(env).catch((e) => console.error("Gastos", e?.message)));
+      // Informe mensual al CEO: el día 1 desde las 07:00, una sola vez
+      ctx.waitUntil(cronInformeMensual(env).catch((e) => console.error("Informe mensual", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
@@ -87,7 +89,7 @@ export default {
       if (!user) return json({ error: "Sesión caducada. Vuelve a introducir tu código." }, 401);
       if (url.pathname === "/api/status") {
         const pref = env.DAN_KV ? await env.DAN_KV.get(`pref:${user.toLowerCase()}`, "json").catch(() => null) : null;
-        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), spotify: puedeSpotify(env, user), barra: pref?.barra || null, idioma: IDIOMAS[pref?.idioma] ? pref.idioma : "es" });
+        return json({ user, voz: !!env.AZURE_SPEECH_KEY, admin: esAdmin(env, user), carolina: esEquipoCarolina(env, user), ficha: ficha(env, user), fichajes_oficina: gestionaFichajes(env, user), puesto: puestoDe(env, user), puesto_nombre: PUESTOS[puestoDe(env, user)], spotify: puedeSpotify(env, user), barra: pref?.barra || null, idioma: IDIOMAS[pref?.idioma] ? pref.idioma : "es" });
       }
       // Preferencias de la persona (su barra de accesos), guardadas en su perfil para todos sus dispositivos
       if (url.pathname === "/api/prefs") {
@@ -117,6 +119,7 @@ export default {
           return json(e);
         }
         if (url.pathname === "/api/ceo/resumen-semanal") return json(await resumenSemanal(env));
+        if (url.pathname === "/api/ceo/informe-mensual") return json(await informeMensualCEO(env, { mes: b.mes, forzar: true }));
         if (url.pathname === "/api/ceo/reclamado") return json(await marcarReclamado(env, b.numero));
         if (url.pathname === "/api/ceo/encuestas") return json(await resumenEncuestas(env, 6));
         if (url.pathname === "/api/ceo/copia") return json(await copiaSeguridad(env));

@@ -106,7 +106,7 @@ export async function equipoGastos(env, user, { mes } = {}) {
   if (!oficina(env, user)) return { error: "Solo RR. HH. y dirección." };
   return { resultado: await datosEquipo(env, mes) };
 }
-async function datosEquipo(env, mes) {
+export async function datosEquipo(env, mes) {
   mes = /^\d{4}-\d{2}$/.test(mes || "") ? mes : madrid().mes;
   const l = (await leerMes(env, mes)).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const personas = [];

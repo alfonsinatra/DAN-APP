@@ -459,3 +459,16 @@ body.perfil-oficina #btnAverias, body.perfil-oficina #btnConduccion { display: n
 #btnStats, #ceoMenu button, #btnMas, .mas-item { position: relative; }
 #ceoMenu button .badge { position: static; margin-left: auto; display: inline-block; }
 #ceoMenu button .badge.hidden { display: none; }
+
+/* Menú 👑 por departamentos */
+body.perfil-sin-coche #btnConduccion { display: none !important; }
+.ceo-tit { display: flex; align-items: center; gap: 8px; }
+.ceo-menu .ceo-atras { width: auto !important; padding: 4px 10px !important; border: 1px solid rgba(255,210,168,.4) !important; color: #ffd2a8; }
+.ceo-dep .ceo-dep-ico { font-size: 22px; }
+.ceo-dep .ceo-dep-txt { display: flex; flex-direction: column; align-items: flex-start; text-align: left; flex: 1; }
+.ceo-dep small { opacity: .7; font-size: 11.5px; }
+.ceo-dep .ceo-flecha { opacity: .6; font-size: 20px; }
+.ceo-menu .ceo-dep .badge { position: static; display: inline-block; }
+.ceo-menu .ceo-dep .badge.hidden { display: none; }
+.ceo-menu { max-height: calc(100dvh - 140px); overflow-y: auto; }
+#userName .puesto { opacity: .7; font-size: .85em; font-weight: 400; text-transform: none; letter-spacing: 0; }

@@ -584,9 +584,27 @@ const CEO_PREGUNTAS = {
   encuestas: "¿Qué tal nos puntúan los clientes en las encuestas? Media, por técnico y las notas bajas.",
   mantenimientos: "¿Qué mantenimientos tocan este mes o están vencidos según las fichas de instalación?",
 };
-$("btnStats").onclick = (ev) => { ev.stopPropagation(); $("ceoMenu").classList.toggle("hidden"); };
+// Menú 👑 por departamentos: primero los departamentos y, al entrar, sus herramientas
+function ceoNivel(dep) {
+  $("ceoDeps").classList.toggle("hidden", !!dep);
+  document.querySelectorAll("#ceoMenu .ceo-grupo").forEach((g) => g.classList.toggle("hidden", g.dataset.grupo !== dep));
+  $("ceoAtras").classList.toggle("hidden", !dep);
+  $("ceoTit").textContent = dep ? document.querySelector(`#ceoMenu [data-grupo="${dep}"]`).dataset.tit : "👑 Departamentos";
+}
+$("btnStats").onclick = (ev) => { ev.stopPropagation(); ceoNivel(null); ceoBadges(); $("ceoMenu").classList.toggle("hidden"); };
 document.addEventListener("click", (ev) => { if (!ev.target.closest("#ceoMenu")) $("ceoMenu").classList.add("hidden"); });
-$("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => {
+$("ceoAtras").onclick = (ev) => { ev.stopPropagation(); ceoNivel(null); };
+document.querySelectorAll("#ceoMenu .ceo-dep").forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); ceoNivel(b.dataset.dep); }));
+// Números de pendientes por departamento (y la suma en la 👑)
+function ceoBadges() {
+  if (!perfilRol.admin) return;
+  const num = (id) => { const e = $(id); return e && !e.classList.contains("hidden") ? +e.textContent.replace("+", "") || 0 : 0; };
+  const v = { tecnico: num("averiasBadge"), marketing: num("ceoLeadsBadge"), rrhh: +portalAvisos.rrhh || 0, administracion: +portalAvisos.cae || 0, direccion: 0 };
+  let total = 0;
+  for (const [k, n] of Object.entries(v)) { const e = $("ceoDep-" + k); if (!e) continue; e.textContent = n > 9 ? "9+" : String(n); e.classList.toggle("hidden", !n); total += n; }
+  $("ceoBadge").textContent = total > 9 ? "9+" : String(total); $("ceoBadge").classList.toggle("hidden", !total);
+}
+$("ceoMenu").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = async () => {
   $("ceoMenu").classList.add("hidden");
   desdePortal = false; actualizarVolver();
   const a = b.dataset.a;
@@ -635,6 +653,12 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
     return a === "presupuestos" ? cargarPresupuestos(tab) : cargarEquipo(tab);
   }
   if (a === "donde") { openCompose(true); textInput.value = "¿Dónde está "; autoGrow(); return; }
+  if (a === "informe_mes") {
+    addMessage("assistant", "📨 Preparando el informe del mes y enviándolo a tu correo…");
+    try { const r = await api("/api/ceo/informe-mensual", {}); addMessage("assistant", r.ok ? `📨 Informe de ${r.mes} enviado a tu correo.` : "⚠️ No se ha podido enviar el informe.", { error: !r.ok }); }
+    catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+    return;
+  }
   if (a === "resumen") {
     addMessage("assistant", "📧 Enviando el resumen semanal a tu correo…");
     try {
@@ -995,7 +1019,7 @@ async function badgeCarolina() {
   // Dirección: no gestiona los avisos, pero ve en 👑 cuántos siguen sin atender
   if ($("btnCarolina").classList.contains("hidden")) {
     if (!perfilRol.admin) return;
-    try { const d = await api("/api/leads/stats", { periodo: "mes" }); const n = d.sin_contestar || 0; ["ceoBadge", "ceoLeadsBadge"].forEach((id) => { $(id).textContent = n > 9 ? "9+" : String(n); $(id).classList.toggle("hidden", !n); }); } catch {}
+    try { const d = await api("/api/leads/stats", { periodo: "mes" }); const n = d.sin_contestar || 0; $("ceoLeadsBadge").textContent = n > 9 ? "9+" : String(n); $("ceoLeadsBadge").classList.toggle("hidden", !n); ceoBadges(); } catch {}
     return;
   }
   try { const d = await api("/api/leads", {}); const n = d.resumen.sin_contestar; $("carolinaBadge").textContent = n > 9 ? "9+" : String(n); $("carolinaBadge").classList.toggle("hidden", !n); } catch {}
@@ -1943,9 +1967,16 @@ const ACCESOS = [
 ];
 // Perfil: oficina pura (Sandra) = gestiona RR. HH. y no es técnico ni la dirección
 const perfilOficina = () => fichRol.oficina && !perfilRol.admin && !fichRol.ficha;
+// Barra de partida según el puesto (cada uno la puede cambiar en ⋯ Más → Personalizar)
+const BARRA_PUESTO = {
+  ceo: ["talk", "write", "photo", "averias"],
+  planner: ["talk", "write", "photo", "averias", "carolina"],
+  almacen: ["talk", "write", "photo", "carolina", "averias"],
+  calle: ["talk", "photo", "parte", "averias"],
+};
 function barraDefecto() {
   if (perfilOficina()) return ["talk", "write", "rrhh", "portal", "cae", "legal"];
-  return ["talk", "photo", "write", "parte"];
+  return BARRA_PUESTO[perfilRol.puesto] || ["talk", "photo", "write", "parte"];
 }
 const accesosDisponibles = () => ACCESOS.filter((a) => a.ver());
 function barraActual() {
@@ -1956,6 +1987,7 @@ function barraActual() {
 function pintarBarra() {
   const cont = document.querySelector("footer .actions");
   document.body.classList.toggle("perfil-oficina", perfilOficina());
+  document.body.classList.toggle("perfil-sin-coche", ["planner", "almacen"].includes(perfilRol.puesto));
   cont.querySelectorAll(".acc-extra, #btnMas").forEach((b) => b.remove());
   cont.querySelectorAll("[data-acc]").forEach((b) => b.classList.add("hidden"));
   const ids = barraActual();
@@ -1980,6 +2012,7 @@ function badgesBarra() {
     const a = ACCESOS.find((x) => x.id === b.dataset.acc); const i = b.querySelector(".acc-badge");
     if (!a?.badge || !i) return; const n = a.badge(); i.textContent = n > 9 ? "9+" : String(n); i.classList.toggle("hidden", !n);
   });
+  ceoBadges();
   // ⋯ Más: suma lo pendiente de lo que no está en la barra
   const mas = $("btnMas"); if (!mas) return;
   const enBarra = new Set(barraActual());
@@ -2057,7 +2090,7 @@ async function cargarPersonal() {
 }
 function tarjetaPersona(x) {
   const d = persDatos;
-  return `<div class="pers-card ${x.activo ? "" : "pers-baja"}" data-n="${escF(x.nombre)}"><div class="pers-h"><b>${(x.colores || []).map((c) => `<i class="pers-dot" style="background:${COLOR_HEX[c] || "#888"}" title="${escF(d.colores[c] || c)}"></i>`).join("")}${escF(x.nombre)}</b><span>${escF(d.roles[x.rol] || x.rol)}</span></div>
+  return `<div class="pers-card ${x.activo ? "" : "pers-baja"}" data-n="${escF(x.nombre)}"><div class="pers-h"><b>${(x.colores || []).map((c) => `<i class="pers-dot" style="background:${COLOR_HEX[c] || "#888"}" title="${escF(d.colores[c] || c)}"></i>`).join("")}${escF(x.nombre)}</b><span>${escF((d.puestos && d.puestos[x.puesto]) || d.roles[x.rol] || x.rol)}</span></div>
     <div class="plant-c"><span class="fich-chip">🏢 ${escF(x.empresa)}</span>${x.ficha ? `<span class="fich-chip">⏱️ ficha</span>` : ""}${x.carolina ? `<span class="fich-chip">📞 Carolina</span>` : ""}${x.idioma && x.idioma !== "es" ? `<span class="fich-chip">🌐 ${escF(IDIOMA_TXT[x.idioma])}</span>` : ""}${x.vacaciones ? `<span class="fich-chip">🏖️ ${escF(String(x.vacaciones))} días</span>` : ""}
       <span class="fich-chip pers-cod" data-c="${escF(x.codigo)}">🔑 ••••</span></div>
     ${x.activo ? "" : `<div class="small">De baja desde ${escF(x.baja || "")}${x.motivo_baja ? ` · ${escF(x.motivo_baja)}` : ""}</div>`}
@@ -2094,6 +2127,7 @@ function formPersona(x, donde) {
   f.innerHTML = `<b>${alta ? "Alta de personal" : "Editar " + escF(x.nombre)}</b>
     ${alta ? `<input id="pfNom" placeholder="Nombre (como aparecerá en DAN)">` : ""}
     <label>Rol <select id="pfRol">${opts(d.roles, v.rol)}</select></label>
+    ${d.puestos ? `<label>Puesto <select id="pfPue">${opts(d.puestos, v.puesto || "calle")}</select></label>` : ""}
     <label>Empresa <select id="pfEmp">${opts(Object.fromEntries(d.empresas.map((e) => [e, e])), v.empresa)}</select></label>
     <label>Color en Calendar <select id="pfCol"><option value="">Sin color</option>${Object.entries(d.colores).map(([c, t]) => `<option value="${c}" ${String(c) === String(colorSel) ? "selected" : ""}>${escF(t)}${d.ocupados[c] && d.ocupados[c] !== x?.nombre ? ` (ya es de ${escF(d.ocupados[c])})` : ""}</option>`).join("")}</select></label>
     <label class="cae-chk"><input type="checkbox" id="pfFicha" ${v.ficha ? "checked" : ""}> Ficha (registro de jornada)</label>
@@ -2106,7 +2140,7 @@ function formPersona(x, donde) {
     <div class="av-acc"><button class="btn primary" id="pfG">${alta ? "Dar de alta" : "Guardar"}</button><button class="btn" id="pfC">Cancelar</button></div>`;
   donde.after(f); f.scrollIntoView({ block: "nearest" });
   f.querySelector("#pfC").onclick = () => f.remove();
-  const datos = () => ({ rol: $("pfRol").value, empresa: $("pfEmp").value, color: $("pfCol").value ? +$("pfCol").value : 0, ficha: $("pfFicha").checked, carolina: $("pfCar").checked, vacaciones: +$("pfVac").value || 0, idioma: $("pfIdi").value, email: $("pfMail").value, codigo: $("pfCod").value.trim() || undefined });
+  const datos = () => ({ rol: $("pfRol").value, empresa: $("pfEmp").value, color: $("pfCol").value ? +$("pfCol").value : 0, ficha: $("pfFicha").checked, carolina: $("pfCar").checked, vacaciones: +$("pfVac").value || 0, idioma: $("pfIdi").value, email: $("pfMail").value, codigo: $("pfCod").value.trim() || undefined, ...($("pfPue") ? { puesto: $("pfPue").value } : {}) });
   f.querySelector("#pfG").onclick = () => alta ? cambioPersonal({ accion: "alta", nombre: $("pfNom").value, ...datos(), cae: $("pfCae").checked }) : cambioPersonal({ accion: "editar", nombre: x.nombre, ...datos() });
   if (!alta) f.querySelector("#pfNuevoCod").onclick = () => { if (confirm(`¿Generar un código nuevo para ${x.nombre}? Tendrá que entrar con el nuevo.`)) cambioPersonal({ accion: "editar", nombre: x.nombre, nuevo_codigo: true }); };
 }
@@ -2995,7 +3029,9 @@ async function start() {
     fichRol = { ficha: !!s.ficha, oficina: !!s.fichajes_oficina };
     fichRol.dueno = !!s.admin && !s.ficha; // el dueño no es empleado: sin portal, supervisa desde 👑
     $("btnPortal").classList.toggle("hidden", fichRol.dueno);
-    perfilRol = { admin: !!s.admin, carolina: !!s.carolina };
+    perfilRol = { admin: !!s.admin, carolina: !!s.carolina, puesto: s.puesto || "" };
+    // Nombre y puesto arriba, p. ej. «Mireya / Planner»
+    $("userName").innerHTML = `${escapeHtml(store.name || "")}${s.puesto_nombre ? `<span class="puesto"> / ${escapeHtml(s.puesto_nombre)}</span>` : ""}`;
     if (s.idioma && window.DAN_I18N && s.idioma !== window.DAN_I18N.idioma) window.DAN_I18N.poner(s.idioma, false);
     if ("barra" in s) { barraUsuario = s.barra; localStorage.setItem("dan_barra", JSON.stringify(s.barra)); }
     actualizarVolver(); pintarBarra();

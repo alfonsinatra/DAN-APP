@@ -12,6 +12,17 @@ import { equipoCarolina } from "./leads.js";
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 const lista = (v, def) => String(v ?? def).split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
 export const ROLES = { tecnico: "Técnico", oficina: "Oficina", rrhh: "RR. HH. y administración", ceo: "Dirección (CEO)" };
+// Puesto de trabajo (lo que se ve junto al nombre y decide la barra de partida). Independiente de los permisos (rol).
+export const PUESTOS = { ceo: "CEO", rrhh: "Administración y RR. HH.", planner: "Planner", calle: "Técnico de calle", almacen: "Almacén y soporte" };
+const PUESTOS_SEMILLA = "Mireya:planner, Julián:planner, Cristina:almacen";
+export function puestoDe(env, nombre) {
+  const x = env._PERSONAL?.personas?.find((p) => norm(p.nombre) === norm(nombre));
+  if (x?.puesto && PUESTOS[x.puesto]) return x.puesto;
+  const sem = Object.fromEntries(lista(env.PUESTOS, PUESTOS_SEMILLA).map((p) => p.split(":").map((t) => t.trim())).filter((p) => p.length === 2).map(([n, q]) => [norm(n), q]));
+  if (PUESTOS[sem[norm(nombre)]]) return sem[norm(nombre)];
+  const rol = x?.rol || (lista(env.ADMINS, "Alfonso").map(norm).includes(norm(nombre)) ? "ceo" : lista(env.FICHAJE_OFICINA, "Sandra").map(norm).includes(norm(nombre)) ? "rrhh" : "tecnico");
+  return { ceo: "ceo", rrhh: "rrhh", oficina: "planner" }[rol] || "calle";
+}
 const EMPRESAS = ["DOTICS", "NANS", "DOTICS y NANS"];
 const IDIOMAS = ["es", "uk", "ru", "ro", "en"];
 
@@ -67,7 +78,7 @@ export async function verPersonal(env, user) {
   if (!puedeGestionar(env, user)) return { error: "Solo la dirección y RR. HH." };
   const p = await leerPersonal(env, { fresco: true });
   const personas = p?.personas || desdeVariables(env);
-  return { resultado: { personas, migrado: !!p, roles: ROLES, empresas: EMPRESAS, colores: NOMBRE_COLOR, ocupados: Object.fromEntries(personas.filter((x) => x.activo).flatMap((x) => (x.colores || []).map((c) => [c, x.nombre]))), cambios: (p?.cambios || []).slice(0, 30) } };
+  return { resultado: { personas: personas.map((x) => ({ ...x, puesto: puestoDe({ ...env, _PERSONAL: { personas } }, x.nombre) })), migrado: !!p, roles: ROLES, puestos: PUESTOS, empresas: EMPRESAS, colores: NOMBRE_COLOR, ocupados: Object.fromEntries(personas.filter((x) => x.activo).flatMap((x) => (x.colores || []).map((c) => [c, x.nombre]))), cambios: (p?.cambios || []).slice(0, 30) } };
 }
 
 function nuevoCodigo(personas) {
@@ -95,6 +106,7 @@ export async function cambiarPersonal(env, user, b = {}) {
     if (!/^[A-Za-z0-9]{4,12}$/.test(codigo)) return { error: "El código debe tener de 4 a 12 letras o números, sin espacios." };
     if (ps.some((y) => String(y.codigo) === codigo)) return { error: "Ese código ya lo usa otra persona (o alguien de baja). Elige otro." };
     x = { nombre, codigo, rol, empresa: EMPRESAS.includes(b.empresa) ? b.empresa : "DOTICS", colores: b.color ? [+b.color] : [], ficha: b.ficha ?? (rol === "tecnico" || rol === "oficina"),
+      puesto: PUESTOS[b.puesto] && (b.puesto !== "ceo" || admin) ? b.puesto : ({ ceo: "ceo", rrhh: "rrhh", oficina: "planner" }[rol] || "calle"),
       carolina: !!b.carolina, vacaciones: +b.vacaciones > 0 ? +b.vacaciones : null, idioma: IDIOMAS.includes(b.idioma) ? b.idioma : "es", email: String(b.email || "").trim().slice(0, 120), activo: true, alta: ahora, baja: null };
     ps.push(x); texto = `Alta de ${nombre} (${ROLES[rol]}). Su código de acceso es ${codigo}.`;
   } else {
@@ -120,6 +132,7 @@ export async function cambiarPersonal(env, user, b = {}) {
       }
       if (b.nuevo_codigo) { x.codigo = nuevoCodigo(ps); x.codigo_desde = Date.now(); }
       if (EMPRESAS.includes(b.empresa)) x.empresa = b.empresa;
+      if (PUESTOS[b.puesto] && (b.puesto !== "ceo" || admin)) x.puesto = b.puesto;
       if (b.color !== undefined) x.colores = b.color ? [+b.color] : [];
       for (const k of ["ficha", "carolina"]) if (typeof b[k] === "boolean") x[k] = b[k];
       if (b.vacaciones !== undefined) x.vacaciones = +b.vacaciones > 0 ? +b.vacaciones : null;
@@ -156,7 +169,7 @@ export async function cambiarPersonal(env, user, b = {}) {
 // Por voz: primero se prepara (resumen) y solo se aplica con "confirmar" en un turno posterior
 export const TOOL_PERSONAL = {
   name: "personal",
-  description: "Altas, bajas y cambios del personal (solo dirección y RR. HH.). accion 'listar'; 'preparar' con cambio = {accion: alta|baja|reactivar|editar, nombre, rol (tecnico, oficina, rrhh, ceo), codigo (opcional; si no, se genera), empresa (DOTICS, NANS, DOTICS y NANS), color (número de color de Calendar), ficha (bool), carolina (bool), vacaciones, idioma (es, uk, ru, ro, en), email, motivo, fecha}: NO aplica nada, devuelve el resumen para leérselo y preguntar «¿Lo confirmo?». " +
+  description: "Altas, bajas y cambios del personal (solo dirección y RR. HH.). accion 'listar'; 'preparar' con cambio = {accion: alta|baja|reactivar|editar, nombre, rol (tecnico, oficina, rrhh, ceo), puesto (ceo, rrhh, planner, calle, almacen: lo que se ve junto al nombre y decide su barra de partida), codigo (opcional; si no, se genera), empresa (DOTICS, NANS, DOTICS y NANS), color (número de color de Calendar), ficha (bool), carolina (bool), vacaciones, idioma (es, uk, ru, ro, en), email, motivo, fecha}: NO aplica nada, devuelve el resumen para leérselo y preguntar «¿Lo confirmo?». " +
     "'confirmar' con id: aplica lo preparado, SOLO si la persona ha dicho que sí en su último mensaje. 'cancelar' descarta lo preparado.",
   input_schema: { type: "object", properties: { accion: { type: "string", enum: ["listar", "preparar", "confirmar", "cancelar"] }, id: { type: "string" }, cambio: { type: "object" } }, required: ["accion"] },
 };
@@ -164,7 +177,7 @@ export async function personalTool(env, input = {}, user) {
   if (!env.DAN_KV) return { error: "No disponible." };
   if (!puedeGestionar(env, user)) return { error: "Las altas y bajas solo las hacen la dirección y RR. HH." };
   const kp = `personal:pendiente:${norm(user)}`;
-  if (input.accion === "listar") { const v = await verPersonal(env, user); return { resultado: v.resultado.personas.map((x) => ({ nombre: x.nombre, rol: ROLES[x.rol], empresa: x.empresa, activo: x.activo, baja: x.baja, ficha: x.ficha })) }; }
+  if (input.accion === "listar") { const v = await verPersonal(env, user); return { resultado: v.resultado.personas.map((x) => ({ nombre: x.nombre, rol: ROLES[x.rol], puesto: PUESTOS[x.puesto], empresa: x.empresa, activo: x.activo, baja: x.baja, ficha: x.ficha })) }; }
   if (input.accion === "cancelar") { await env.DAN_KV.delete(kp); return { resultado: "Descartado, no he cambiado nada." }; }
   if (input.accion === "preparar") {
     const c = input.cambio || {}; if (!["alta", "baja", "reactivar", "editar"].includes(c.accion)) return { error: "¿Alta, baja, reactivar o editar?" };

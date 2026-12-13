@@ -71,7 +71,7 @@ const waUrl = (l) => { const t = telWhatsApp(l.telefono); return t ? `https://wa
 
 // ---------- Registro ----------
 async function leerMes(env, mes) { return (await env.DAN_KV.get(`reg:lead:${mes}`, "json").catch(() => null)) || []; }
-async function leerLeads(env, meses = 3) {
+export async function leerLeads(env, meses = 3) {
   const out = [];
   const d = new Date();
   for (let i = 0; i < meses; i++) {

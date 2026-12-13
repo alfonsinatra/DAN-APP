@@ -58,8 +58,8 @@ export function usoModelo(resp) {
 }
 
 // Junta varios días
-export async function leerPeriodo(env, dias) {
-  const hoy = hoyMadrid();
+export async function leerPeriodo(env, dias, hasta) {
+  const hoy = /^\d{4}-\d{2}-\d{2}$/.test(hasta || "") ? hasta : hoyMadrid();
   const fechas = Array.from({ length: dias }, (_, i) => sumarDias(hoy, -i)).reverse();
   const docs = await Promise.all(fechas.map((f) => env.DAN_KV.get(`stats:${f}`, "json").catch(() => null)));
   const total = {};
@@ -80,8 +80,8 @@ function costeUSD(tokens = {}, busquedas = 0) {
 }
 
 // Resumen listo para mostrar, leer o enviar
-export async function resumen(env, dias) {
-  const { desde, hasta, total: t, porDia } = await leerPeriodo(env, dias);
+export async function resumen(env, dias, hastaF) {
+  const { desde, hasta, total: t, porDia } = await leerPeriodo(env, dias, hastaF);
   const usuarios = Object.entries(t.usuarios || {})
     .map(([nombre, u]) => ({ nombre, consultas: u.consultas || 0, fotos: u.fotos || 0, pdfs: u.pdfs || 0, dictados: u.dictados || 0, partes: u.partes || 0, presupuestos: u.presupuestos || 0 }))
     .sort((a, b) => b.consultas - a.consultas);

@@ -11,6 +11,8 @@ import { mantenimientosPendientes } from "./servicio.js";
 import { leerAgenda } from "./agenda.js";
 import { EMPRESAS } from "./empresas.js";
 import { resumenAverias } from "./trello.js";
+import { leerLeads } from "./leads.js";
+import { datosEquipo } from "./gastos.js";
 
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -286,6 +288,80 @@ ${horas.por_tecnico.length ? `<table border="1" cellspacing="0" style="border-co
 <h3>Uso por persona</h3><p>${st.usuarios.map((u) => `${esc(u.nombre)}: ${u.consultas}`).join(" · ") || "-"}</p></div>`;
   const r = await enviarEmail(env, { from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Resumen semanal · ${hoy}`, html });
   return { ok: r.ok };
+}
+
+// ---------- Informe mensual (día 1, todas las estadísticas del mes anterior) ----------
+
+function mesAnterior() {
+  const [y, m] = hoyMadrid().split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 2, 15));
+  return d.toISOString().slice(0, 7);
+}
+function finDeMes(m) { const [y, mm] = m.split("-").map(Number); return new Date(Date.UTC(y, mm, 0)).toISOString().slice(0, 10); }
+
+export async function datosInformeMensual(env, m) {
+  const desde = m + "-01", hasta = finDeMes(m), dias = Number(hasta.slice(8));
+  const diaMadrid = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: TZ });
+  const [st, emb, horas, avs, leads, gastos] = await Promise.all([
+    resumen(env, dias, hasta),
+    embudo(env, desde, hasta),
+    horasTecnicos(env, desde, hasta),
+    env.DAN_KV.get(`reg:averia:${m}`, "json").catch(() => null).then((l) => l || []),
+    leerLeads(env, 14).catch(() => []).then((l) => l.filter((x) => x.estado !== "anterior" && x.creado && diaMadrid(x.creado).startsWith(m))),
+    datosEquipo(env, m).catch(() => null),
+  ]);
+  const cuenta = (acc) => avs.filter((x) => x.accion === acc).length;
+  const porTec = {};
+  for (const x of avs.filter((x) => x.accion === "resuelta")) porTec[x.tecnico] = (porTec[x.tecnico] || 0) + 1;
+  const n = (f) => leads.filter(f).length;
+  const resp = leads.filter((l) => l.contactado_en).map((l) => (new Date(l.contactado_en) - new Date(l.creado)) / 36e5).filter((h) => h >= 0);
+  return {
+    mes: m, desde, hasta, actividad: st, presupuestos: emb, horas,
+    averias: { creadas: cuenta("creada"), aceptadas: cuenta("aceptada"), resueltas: cuenta("resuelta"), anuladas: cuenta("anulada"), devueltas: cuenta("devuelta"), resueltas_por_tecnico: porTec },
+    carolina: { total: leads.length, averias: n((l) => l.tipo === "averia"), instalaciones: n((l) => l.tipo === "instalacion"), otros: n((l) => l.tipo === "otro"),
+      sin_contestar: n((l) => l.estado === "nuevo"), ganados: n((l) => l.estado === "ganado"), perdidos: n((l) => l.estado === "perdido"),
+      respuesta_media_horas: resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null },
+    gastos: gastos ? { empresa: gastos.total.empresa, propio: gastos.total.propio, a_devolver: gastos.total.a_devolver, tickets: gastos.personas.reduce((a, p) => a + p.tickets.filter((t) => !t.anulado).length, 0) } : null,
+  };
+}
+
+export async function informeMensualCEO(env, { mes: m, forzar = false } = {}) {
+  const to = String(env.ADMIN_EMAIL || env.REVIEW_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!hayCorreo(env) || !to.length || !env.DAN_KV) return { ok: false, motivo: "No hay correo configurado." };
+  m = /^\d{4}-\d{2}$/.test(m || "") ? m : mesAnterior();
+  const k = `ceo:informe:${m}`;
+  if (!forzar && await env.DAN_KV.get(k)) return { ok: true, ya: true, mes: m };
+  if (!forzar) await env.DAN_KV.put(k, "enviando", { expirationTtl: 3 * 3600 });
+  const d = await datosInformeMensual(env, m);
+  const [y, mm] = m.split("-"); const nomMes = new Date(+y, +mm - 1, 15).toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+  const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const td = 'style="padding:4px 10px"';
+  const tabla = (filas) => filas.length ? `<table border="1" cellspacing="0" style="border-collapse:collapse">${filas.map((f) => `<tr>${f.map((c, i) => `<td ${td}${i ? ' align="right"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>` : "<p>Sin datos.</p>";
+  const st = d.actividad, e = d.presupuestos, a = d.averias, c = d.carolina, g = d.gastos;
+  const eurN = (v) => (Number(v) || 0).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const html = `<div style="font-family:Arial;font-size:14px;max-width:720px">
+<h2 style="color:#474690">D.A.N. · Informe de ${esc(nomMes)}</h2><p>Del ${esc(d.desde)} al ${esc(d.hasta)}.</p>
+<h3 style="color:#F58C26">Uso de DAN</h3><p>${st.consultas} consultas · ${st.usuarios_activos} personas activas · ${st.dictados} dictados · ${st.fotos} fotos · ${st.pdfs} PDF · ${st.busquedas_web} búsquedas web · coste IA aprox. ${st.coste_api_usd} USD · hora pico ${esc(st.hora_pico)}</p>
+${tabla(st.usuarios.map((u) => [u.nombre, `${u.consultas} consultas`, `${u.partes} partes`, `${u.presupuestos} presupuestos`]))}
+<h3 style="color:#F58C26">Presupuestos</h3><p>${e.total} presupuestos por ${esc(e.importe_total)} · aceptados ${e.aceptados.n} (${esc(e.aceptados.importe)}) · rechazados ${e.rechazados.n} · pendientes ${e.pendientes.n} (${esc(e.pendientes.importe)}) · tasa de aceptación ${esc(e.tasa_aceptacion)}</p>
+<p>Por empresa: DOTICS ${st.presupuestos.DOTICS.n} (${esc(st.presupuestos.DOTICS.importe)}) · NANS ${st.presupuestos.NANS.n} (${esc(st.presupuestos.NANS.importe)}) · subcontratas ${st.subcontratas.n} (margen ${esc(st.subcontratas.margen)})</p>
+<h3 style="color:#F58C26">Averías (Trello)</h3><p>Creadas desde DAN ${a.creadas} · aceptadas ${a.aceptadas} · resueltas ${a.resueltas} · anuladas ${a.anuladas} · devueltas ${a.devueltas}</p>
+${tabla(Object.entries(a.resueltas_por_tecnico).sort((x, y) => y[1] - x[1]).map(([t, n]) => [t, `${n} resueltas`]))}
+<h3 style="color:#F58C26">Carolina (chatbot telefónico)</h3><p>${c.total} avisos · averías ${c.averias} · instalaciones ${c.instalaciones} · otros ${c.otros} · ganados ${c.ganados} · perdidos ${c.perdidos} · sin contestar ${c.sin_contestar}${c.respuesta_media_horas != null ? ` · respuesta media ${c.respuesta_media_horas} h` : ""}</p>
+<h3 style="color:#F58C26">Partes y horas por técnico</h3><p>${d.horas.partes} partes (DOTICS ${st.partes.DOTICS} · NANS ${st.partes.NANS})</p>
+${tabla(d.horas.por_tecnico.map((t) => [t.tecnico, `${t.horas} h`, `${t.partes} partes`]))}
+<h3 style="color:#F58C26">Gastos y tickets</h3>${g ? `<p>${g.tickets} tickets · pagado por la empresa ${eurN(g.empresa)} · pagado por empleados ${eurN(g.propio)} · pendiente de devolver hoy ${eurN(g.a_devolver)}</p>` : "<p>Sin datos.</p>"}
+<p style="color:#888;font-size:12px">Errores de DAN en el mes: ${st.errores}. Informe automático de DAN, día 1 de cada mes. También lo puedes pedir en 👑 → Dirección → Informe del mes.</p></div>`;
+  const r = await enviarEmail(env, { microsoft: true, from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Informe mensual · ${nomMes}`, html });
+  if (!r.ok) { if (!forzar) await env.DAN_KV.delete(k); return { ok: false, motivo: "No se pudo enviar el correo." }; }
+  if (!forzar) await env.DAN_KV.put(k, new Date().toISOString());
+  return { ok: true, mes: m, to };
+}
+export async function cronInformeMensual(env) {
+  const ahora = new Date();
+  const fecha = ahora.toLocaleDateString("sv-SE", { timeZone: TZ });
+  const h = Number(ahora.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }));
+  if (fecha.endsWith("-01") && h >= 7) await informeMensualCEO(env);
 }
 
 // ---------- Reclamar presupuestos sin respuesta ----------

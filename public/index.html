@@ -109,34 +109,52 @@
   </footer>
 
   <!-- Cierre del parte: fotos + firma -->
-  <div id="ceoMenu" class="ceo-menu hidden" role="menu" aria-label="Funciones de administrador">
-    <div class="ceo-tit">👑 Funciones de CEO</div>
-    <button data-a="correo">📧 <span>¿Algo importante en mi correo?</span></button>
-    <button data-a="leads">📞 <span>Carolina: llamadas y estadísticas</span><i id="ceoLeadsBadge" class="badge hidden"></i></button>
-    <button data-a="stats">📊 <span>Estadísticas de uso</span></button>
-    <button data-a="presupuestos">💶 <span>Presupuestos y margen</span></button>
-    <button data-a="equipo">🗺️ <span>Mapa del equipo</span></button>
-    <button data-a="donde">📍 <span>¿Dónde está…?</span></button>
-    <button data-a="agenda">📅 <span>Agenda de todos hoy</span></button>
-    <button data-a="personal">👥 <span>Personal: altas y bajas</span></button>
-    <button data-a="vacequipo">🏖️ <span>Vacaciones de todos (cuántos días les quedan)</span></button>
-    <button data-a="rrhh">🗂️ <span>RR. HH.: peticiones de vacaciones y permisos</span></button>
-    <button data-a="fichajes">📋 <span>Fichajes del equipo</span></button>
-    <button data-a="cae">📁 <span>Plataformas documentales (CAE)</span></button>
-    <button data-a="gastos">💶 <span>Gastos y tickets del equipo</span></button>
-    <button data-a="legal">⚖️ <span>Consultas legales de RR. HH.</span></button>
-    <button data-a="horas">⏱️ <span>Horas por técnico (mes)</span></button>
-    <button data-a="averias">🔧 <span>Averías del mes (resueltas, anuladas…)</span></button>
-    <button data-a="margen">📈 <span>Margen real por obra</span></button>
-    <button data-a="pendientes">⚠️ <span>Presupuestos sin respuesta</span></button>
-    <button data-a="recordatorios">🔔 <span>Recordatorios de todos</span></button>
-    <button data-a="encuestas">⭐ <span>Encuestas de clientes</span></button>
-    <button data-a="mantenimientos">🔧 <span>Mantenimientos que tocan</span></button>
-    <button data-a="copia">💾 <span>Copia de seguridad ahora</span></button>
-    <button data-a="trello">🔧 <span>Comprobar conexión con Trello</span></button>
-    <button data-a="resumen">📧 <span>Enviarme el resumen semanal</span></button>
-    <button data-a="correo_conectar" id="ceoCorreoConectar">🔗 <span>Conectar mi correo de Microsoft</span></button>
-    <button data-a="spotify" class="hidden" id="ceoSpotify">🎵 <span>Mi Spotify (música por voz)</span></button>
+  <div id="ceoMenu" class="ceo-menu hidden" role="menu" aria-label="Funciones de dirección">
+    <div class="ceo-tit"><button class="ceo-atras hidden" id="ceoAtras" aria-label="Volver">←</button><span id="ceoTit">👑 Departamentos</span></div>
+    <div id="ceoDeps">
+      <button class="ceo-dep" data-dep="tecnico"><span class="ceo-dep-ico">🔧</span><span class="ceo-dep-txt"><b>Técnico</b><small>Averías, mantenimientos, agenda y equipo</small></span><i class="badge hidden" id="ceoDep-tecnico"></i><span class="ceo-flecha">›</span></button>
+      <button class="ceo-dep" data-dep="administracion"><span class="ceo-dep-ico">🗂️</span><span class="ceo-dep-txt"><b>Administración</b><small>Presupuestos, márgenes, gastos y plataformas</small></span><i class="badge hidden" id="ceoDep-administracion"></i><span class="ceo-flecha">›</span></button>
+      <button class="ceo-dep" data-dep="rrhh"><span class="ceo-dep-ico">👥</span><span class="ceo-dep-txt"><b>RR. HH.</b><small>Personal, vacaciones, fichajes y legal</small></span><i class="badge hidden" id="ceoDep-rrhh"></i><span class="ceo-flecha">›</span></button>
+      <button class="ceo-dep" data-dep="marketing"><span class="ceo-dep-ico">📣</span><span class="ceo-dep-txt"><b>Marketing y comercial</b><small>Carolina, encuestas y reseñas</small></span><i class="badge hidden" id="ceoDep-marketing"></i><span class="ceo-flecha">›</span></button>
+      <button class="ceo-dep" data-dep="direccion"><span class="ceo-dep-ico">👑</span><span class="ceo-dep-txt"><b>Dirección</b><small>Estadísticas, informes, tu correo y lo tuyo</small></span><i class="badge hidden" id="ceoDep-direccion"></i><span class="ceo-flecha">›</span></button>
+    </div>
+    <div class="ceo-grupo hidden" data-grupo="tecnico" data-tit="🔧 Técnico">
+      <button data-a="averias">🔧 <span>Averías del mes (resueltas, anuladas…)</span></button>
+      <button data-a="mantenimientos">🛠️ <span>Mantenimientos que tocan</span></button>
+      <button data-a="agenda">📅 <span>Agenda de todos hoy</span></button>
+      <button data-a="horas">⏱️ <span>Horas por técnico (mes)</span></button>
+      <button data-a="equipo">🗺️ <span>Mapa del equipo</span></button>
+      <button data-a="donde">📍 <span>¿Dónde está…?</span></button>
+      <button data-a="recordatorios">🔔 <span>Recordatorios de todos</span></button>
+      <button data-a="trello">🔗 <span>Comprobar conexión con Trello</span></button>
+    </div>
+    <div class="ceo-grupo hidden" data-grupo="administracion" data-tit="🗂️ Administración">
+      <button data-a="presupuestos">💶 <span>Presupuestos y margen</span></button>
+      <button data-a="margen">📈 <span>Margen real por obra</span></button>
+      <button data-a="pendientes">⚠️ <span>Presupuestos sin respuesta</span></button>
+      <button data-a="gastos">🧾 <span>Gastos y tickets del equipo</span></button>
+      <button data-a="cae">📁 <span>Plataformas documentales (CAE)</span></button>
+    </div>
+    <div class="ceo-grupo hidden" data-grupo="rrhh" data-tit="👥 RR. HH.">
+      <button data-a="personal">👥 <span>Personal: altas y bajas</span></button>
+      <button data-a="vacequipo">🏖️ <span>Vacaciones de todos (cuántos días les quedan)</span></button>
+      <button data-a="rrhh">🗂️ <span>Peticiones de vacaciones y permisos</span></button>
+      <button data-a="fichajes">📋 <span>Fichajes del equipo</span></button>
+      <button data-a="legal">⚖️ <span>Consultas legales de RR. HH.</span></button>
+    </div>
+    <div class="ceo-grupo hidden" data-grupo="marketing" data-tit="📣 Marketing y comercial">
+      <button data-a="leads">📞 <span>Carolina: llamadas y clientes</span><i id="ceoLeadsBadge" class="badge hidden"></i></button>
+      <button data-a="encuestas">⭐ <span>Encuestas y reseñas de clientes</span></button>
+    </div>
+    <div class="ceo-grupo hidden" data-grupo="direccion" data-tit="👑 Dirección">
+      <button data-a="stats">📊 <span>Estadísticas de uso</span></button>
+      <button data-a="informe_mes">📨 <span>Enviarme el informe del mes</span></button>
+      <button data-a="resumen">📧 <span>Enviarme el resumen semanal</span></button>
+      <button data-a="correo">📧 <span>¿Algo importante en mi correo?</span></button>
+      <button data-a="correo_conectar" id="ceoCorreoConectar">🔗 <span>Conectar mi correo de Microsoft</span></button>
+      <button data-a="spotify" class="hidden" id="ceoSpotify">🎵 <span>Mi Spotify (música por voz)</span></button>
+      <button data-a="copia">💾 <span>Copia de seguridad ahora</span></button>
+    </div>
   </div>
   <div id="masPanel" class="mas-panel hidden" role="dialog" aria-label="Más funciones">
     <div class="mas-box">
