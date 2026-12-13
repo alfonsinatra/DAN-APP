@@ -12,6 +12,7 @@ import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHec
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
 import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras, informeMensualCEO, cronInformeMensual } from "./ceo.js";
+import { esSencilla, SOLO_SONNET, INSTRUCCION_HAIKU, ESCALAR, conCache, recortar } from "./enrutar.js";
 import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "./servicio.js";
 import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
 import { TOOL_MANUAL, manualesTool } from "./manuales.js";
@@ -469,9 +470,47 @@ async function chat(request, env, user, ctx) {
   const simple = !img && history.length === 1 && typeof last.content === "string" && SIMPLE.test(last.content);
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const idiomaU = await idiomaDe(env, user);
-  const system = `${SYSTEM_PROMPT}\n\nEstás hablando con el técnico ${user}. Fecha y hora de hoy: ${new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} (Madrid).` +
+  // System en dos partes: la fija (se guarda en caché y abarata cada consulta) y la del momento.
+  // La hora va sin minutos para que la caché dure toda la hora.
+  const ahora = new Date();
+  const fechaTxt = ahora.toLocaleDateString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" });
+  const horaTxt = ahora.toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false });
+  const dinamico = `Estás hablando con el técnico ${user}. Hoy es ${fechaTxt}; son las ${horaTxt} y pico (Madrid).` +
     (activa ? `\n\nAvería en curso de este técnico (aceptada desde Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, descripcion: activa.descripcion })}. Si pide hacer el parte, usa estos datos (cliente, dirección, teléfono, avería) y pregunta solo lo que falte.` : "") + instruccionIdioma(idiomaU);
-
+  const system = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }, { type: "text", text: dinamico }];
+  const tools = [
+    { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
+    TOOL_PRESUPUESTO,
+    TOOL_PARTE,
+    TOOL_SUBCONTRATA,
+    TOOL_AGENDA,
+    TOOL_RECORDATORIOS,
+    TOOL_LOCALIZAR,
+    TOOL_HISTORIAL,
+    TOOL_MANUAL,
+    ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
+    ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
+    ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
+    ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_GASTOS] : []),
+    ...(env.DAN_KV && puedeSpotify(env, user) && spotifyConfigurado(env) ? [TOOL_MUSICA] : []),
+    ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
+    ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
+    ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
+    ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
+    ...(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length ? [TOOL_CORREO] : []),
+  ];
+  // Consultas sencillas (fichar, vacaciones, agenda, averías, música...) con Haiku, que cuesta unas 20 veces menos
+  const rapida = !simple && esSencilla(history, { img: !!img, pdf: hayPdf });
+  const paramsSonnet = () => ({
+      model: env.MODEL_MAIN || "claude-sonnet-5-5",
+      max_tokens: hayPdf ? 16000 : 8000,
+      system,
+      output_config: { effort: img || hayPdf ? "medium" : "low" },
+      tools,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      messages: history,
+  });
   let params;
   if (simple) {
     params = {
@@ -481,38 +520,16 @@ async function chat(request, env, user, ctx) {
       output_config: { effort: "low" },
       messages: history,
     };
-  } else {
+  } else if (rapida) {
     params = {
-      model: env.MODEL_MAIN || "claude-sonnet-5-5",
-      max_tokens: hayPdf ? 16000 : 8000,
-      system,
-      output_config: { effort: img || hayPdf ? "medium" : "low" },
-      tools: [
-        { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
-        TOOL_PRESUPUESTO,
-        TOOL_PARTE,
-        TOOL_SUBCONTRATA,
-        TOOL_AGENDA,
-        TOOL_RECORDATORIOS,
-        TOOL_LOCALIZAR,
-        TOOL_HISTORIAL,
-        TOOL_MANUAL,
-        ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
-        ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
-        ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
-        ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_GASTOS] : []),
-        ...(env.DAN_KV && puedeSpotify(env, user) && spotifyConfigurado(env) ? [TOOL_MUSICA] : []),
-        ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
-        ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
-        ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
-        ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
-        ...(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length ? [TOOL_CORREO] : []),
-      ],
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      model: env.MODEL_FAST || "claude-haiku-5-5",
+      max_tokens: 4000,
+      system: [system[0], { type: "text", text: system[1].text + INSTRUCCION_HAIKU }],
+      output_config: { effort: "low" },
+      tools: tools.filter((t) => !SOLO_SONNET.has(t.name)),
       messages: history,
     };
-  }
+  } else params = paramsSonnet();
 
   const texts = [];
   const cited = new Map();
@@ -524,172 +541,183 @@ async function chat(request, env, user, ctx) {
   let resp;
   // Contadores de uso de esta consulta (para las estadísticas del administrador)
   const uso = { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0, usuarios: { [user]: { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0 } }, herramientas: {} };
-  for (let i = 0; i < 8; i++) {
-    resp = await crearConReintento(client, container ? { ...params, container } : params);
-    registrarUso(uso, usoModelo(resp));
-    for (const b of resp.content) if (b.type === "tool_use") uso.herramientas[b.name] = (uso.herramientas[b.name] || 0) + 1;
-    for (const block of resp.content) {
-      if (block.type === "text") {
-        texts.push(block.text);
-        for (const c of block.citations || []) if (c.url) cited.set(c.url, c.title || c.url);
-      } else if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
-        for (const r of block.content) if (r.url) found.set(r.url, r.title || r.url);
+  // Si Haiku no puede (marca ESCALAR) y no ha tocado nada, se repite la consulta con Sonnet
+  for (let intento = 0; intento < 2; intento++) {
+    for (let i = 0; i < 8; i++) {
+      resp = await crearConReintento(client, conCache(container ? { ...params, container } : params));
+      registrarUso(uso, usoModelo(resp));
+      for (const b of resp.content) if (b.type === "tool_use") uso.herramientas[b.name] = (uso.herramientas[b.name] || 0) + 1;
+      for (const block of resp.content) {
+        if (block.type === "text") {
+          texts.push(block.text);
+          for (const c of block.citations || []) if (c.url) cited.set(c.url, c.title || c.url);
+        } else if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+          for (const r of block.content) if (r.url) found.set(r.url, r.title || r.url);
+        }
       }
+      container = resp.container?.id || container;
+      if (resp.stop_reason === "pause_turn") {
+        params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }] };
+        continue;
+      }
+      if (resp.stop_reason !== "tool_use") break;
+      // DAN ha pedido crear un presupuesto: lo hace el código (cálculos, PDF y correo)
+      const results = [];
+      for (const block of resp.content) {
+        if (block.type !== "tool_use") continue;
+        if (block.name === TOOL_PARTE.name) {
+          const out = prepararParte(block.input, user);
+          if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
+          else {
+            parte = out.parte;
+            const previos = await averiaRepetida(env, out.parte).catch(() => []);
+            const aviso = previos.length ? ` AVISO AVERÍA REPETIDA: en esta dirección/cliente ya hubo ${previos.length} parte(s) en los últimos 90 días: ` +
+              previos.map((p) => `${p.numero} hace ${p.hace_dias} días (${p.equipo}: ${p.averia || p.tipo})`).join("; ") + ". Díselo al técnico en una frase para que lo tenga en cuenta." : "";
+            results.push({ type: "tool_result", tool_use_id: block.id, content: "Parte preparado. La app ya está mostrando al técnico la pantalla para hacer las fotos (mínimo 2) y recoger la firma del cliente. Díselo en una frase corta." + aviso });
+          }
+          continue;
+        }
+        if ([TOOL_AGENDA.name, TOOL_RECORDATORIOS.name, TOOL_ESTADISTICAS.name, TOOL_EMPRESA.name].includes(block.name)) {
+          const out = block.name === TOOL_AGENDA.name ? await consultarAgenda(env, block.input, user)
+            : block.name === TOOL_ESTADISTICAS.name ? await estadisticasTool(env, block.input, user)
+            : block.name === TOOL_EMPRESA.name ? await datosEmpresa(env, block.input, user)
+            : await gestionarRecordatorios(env, block.input, user);
+          results.push(out.error
+            ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+            : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_PERSONAL.name) {
+          const out = await personalTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_MUSICA.name) {
+          const out = await musicaTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          if (out.accion) acciones.push(out.accion);
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_GASTOS.name) {
+          const out = await gastosTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_CAE.name) {
+          const out = await caeTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_RRHH.name) {
+          const out = await rrhhTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          if (!out.error && block.input?.accion === "pedir") acciones.push({ tipo: "rrhh" });
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_FICHAJE.name) {
+          const out = await fichajeTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          if (out.accion) acciones.push(out.accion);
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_CAROLINA.name) {
+          const out = await carolinaTool(env, block.input, user).catch((e) => ({ error: e?.message }));
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_CORREO.name) {
+          const ultimo = [...body.messages].reverse().find((m) => m.role === "user");
+          const ultimoMensaje = typeof ultimo?.content === "string" ? ultimo.content : (ultimo?.content || []).filter((b) => b.type === "text").map((b) => b.text).join(" ");
+          const out = esAdmin(env, user) ? await correoTool(env, block.input, user, { inicio, ultimoMensaje }).catch((e) => ({ error: "No he podido usar el correo: " + e?.message })) : { error: "El correo solo lo puede usar el administrador." };
+          if (!out.error && block.input?.accion === "borrador") acciones.push({ tipo: "borrador_correo", borrador: out.resultado.borrador });
+          if (!out.error && block.input?.accion === "enviar") acciones.push({ tipo: "correo_enviado", ...out.resultado });
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_HISTORIAL.name) {
+          const out = await historialTool(env, block.input, user).catch((e) => ({ error: "Error al leer el historial: " + e?.message }));
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+            : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_AVERIAS.name) {
+          const out = await averiasTool(env, block.input, user).catch((e) => ({ error: e.message }));
+          if (!out.error && block.input?.accion === "crear") {
+            const a = out.resultado;
+            const r = await enviarPush(env, "todos", { title: tituloAviso(a), body: [a.descripcion, a.cliente].filter(Boolean).join(" · ").slice(0, 160), url: "/?averias=1", tag: "averia-" + a.id }).catch(() => ({ enviados: 0 }));
+            out.resultado.avisados = r.enviados;
+            out.resultado.nota = `Aviso enviado a ${r.enviados} móvil(es) con los avisos activados. Los demás la verán al abrir DAN.`;
+            acciones.push({ tipo: "averia_creada", titulo: a.titulo });
+          }
+          if (!out.error && block.input?.accion === "avisar_cliente") {
+            const tel = telWhatsApp(out.resultado.telefono);
+            if (tel) acciones.push({ tipo: "whatsapp", abrir: true, whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` });
+          }
+          if (!out.error && block.input?.accion === "aceptar") {
+            const tel = telWhatsApp(out.resultado.telefono);
+            acciones.push({ tipo: "averia", titulo: out.resultado.titulo, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` : "" });
+            out.resultado.boton_whatsapp = tel ? "La app muestra un botón para avisar al cliente por WhatsApp." : "No hay teléfono del cliente en la tarjeta: no se puede avisar por WhatsApp.";
+          }
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+            : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
+        if (block.name === TOOL_MANUAL.name) {
+          const out = await manualesTool(env, block.input).catch((e) => ({ error: "Error al leer los manuales: " + e?.message }));
+          if (out.manual) uso.herramientas.manual_abierto = (uso.herramientas.manual_abierto || 0) + 1;
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
+            : { type: "tool_result", tool_use_id: block.id, content: out.contenido });
+          continue;
+        }
+        if (block.name === TOOL_LOCALIZAR.name || block.name === TOOL_MIS_CONSULTAS.name) {
+          const out = block.name === TOOL_LOCALIZAR.name ? await localizarTecnico(env, block.input, user) : await misConsultas(env, user);
+          if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
+          else {
+            const u = out.resultado.ultima_ubicacion;
+            if (u) cited.set(u.google_maps, `Ubicación de ${out.resultado.tecnico} en Google Maps (${u.hora})`);
+            results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          }
+          continue;
+        }
+        if (block.name !== TOOL_PRESUPUESTO.name && block.name !== TOOL_SUBCONTRATA.name) {
+          results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Herramienta desconocida" });
+          continue;
+        }
+        try {
+          const out = block.name === TOOL_SUBCONTRATA.name
+            ? await convertirSubcontrata(env, block.input, user)
+            : await crearPresupuesto(env, block.input, user);
+          if (out.error) {
+            results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
+          } else {
+            presupuestos.push({ ...out.resultado, pdf: out.pdfB64 });
+            const empresa = out.resultado.empresa;
+            const aC = (s) => Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0;
+            if (block.name === TOOL_SUBCONTRATA.name) registrarUso(uso, { subcontratas: { n: 1, coste_c: aC(out.resultado.coste_subcontrata), venta_c: aC(out.resultado.venta_base) } });
+            ctx?.waitUntil?.(registrarPresupuesto(env, { ...out.resultado, cliente: block.input?.cliente?.nombre, titulo: block.input?.titulo, email: block.input?.cliente?.email, telefono: block.input?.cliente?.telefono }, user, block.name === TOOL_SUBCONTRATA.name).catch((e) => console.error("Registro presupuesto", e?.message)));
+            registrarUso(uso, { presupuestos: { [empresa]: { n: 1, base_c: aC(out.resultado.venta_base || out.resultado.base) } }, usuarios: { [user]: { presupuestos: 1 } } });
+            results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          }
+        } catch (e) {
+          console.error("Presupuesto", e?.stack || e);
+          results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Error interno al generar el presupuesto." });
+        }
+      }
+      texts.push("\n\n");
+      params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }, { role: "user", content: results.map((r) => (typeof r.content === "string" ? { ...r, content: recortar(r.content) } : r)) }] };
     }
-    container = resp.container?.id || container;
-    if (resp.stop_reason === "pause_turn") {
-      params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }] };
+    const usoHerr = Object.keys(uso.herramientas).length;
+    if (params.model === (env.MODEL_FAST || "claude-haiku-5-5") && rapida && texts.join("").includes(ESCALAR) && !usoHerr && intento === 0) {
+      texts.length = 0; cited.clear(); found.clear(); container = undefined;
+      params = paramsSonnet();
+      uso.escaladas = 1;
       continue;
     }
-    if (resp.stop_reason !== "tool_use") break;
-    // DAN ha pedido crear un presupuesto: lo hace el código (cálculos, PDF y correo)
-    const results = [];
-    for (const block of resp.content) {
-      if (block.type !== "tool_use") continue;
-      if (block.name === TOOL_PARTE.name) {
-        const out = prepararParte(block.input, user);
-        if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
-        else {
-          parte = out.parte;
-          const previos = await averiaRepetida(env, out.parte).catch(() => []);
-          const aviso = previos.length ? ` AVISO AVERÍA REPETIDA: en esta dirección/cliente ya hubo ${previos.length} parte(s) en los últimos 90 días: ` +
-            previos.map((p) => `${p.numero} hace ${p.hace_dias} días (${p.equipo}: ${p.averia || p.tipo})`).join("; ") + ". Díselo al técnico en una frase para que lo tenga en cuenta." : "";
-          results.push({ type: "tool_result", tool_use_id: block.id, content: "Parte preparado. La app ya está mostrando al técnico la pantalla para hacer las fotos (mínimo 2) y recoger la firma del cliente. Díselo en una frase corta." + aviso });
-        }
-        continue;
-      }
-      if ([TOOL_AGENDA.name, TOOL_RECORDATORIOS.name, TOOL_ESTADISTICAS.name, TOOL_EMPRESA.name].includes(block.name)) {
-        const out = block.name === TOOL_AGENDA.name ? await consultarAgenda(env, block.input, user)
-          : block.name === TOOL_ESTADISTICAS.name ? await estadisticasTool(env, block.input, user)
-          : block.name === TOOL_EMPRESA.name ? await datosEmpresa(env, block.input, user)
-          : await gestionarRecordatorios(env, block.input, user);
-        results.push(out.error
-          ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
-          : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_PERSONAL.name) {
-        const out = await personalTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_MUSICA.name) {
-        const out = await musicaTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        if (out.accion) acciones.push(out.accion);
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_GASTOS.name) {
-        const out = await gastosTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_CAE.name) {
-        const out = await caeTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_RRHH.name) {
-        const out = await rrhhTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        if (!out.error && block.input?.accion === "pedir") acciones.push({ tipo: "rrhh" });
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_FICHAJE.name) {
-        const out = await fichajeTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        if (out.accion) acciones.push(out.accion);
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_CAROLINA.name) {
-        const out = await carolinaTool(env, block.input, user).catch((e) => ({ error: e?.message }));
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_CORREO.name) {
-        const ultimo = [...body.messages].reverse().find((m) => m.role === "user");
-        const ultimoMensaje = typeof ultimo?.content === "string" ? ultimo.content : (ultimo?.content || []).filter((b) => b.type === "text").map((b) => b.text).join(" ");
-        const out = esAdmin(env, user) ? await correoTool(env, block.input, user, { inicio, ultimoMensaje }).catch((e) => ({ error: "No he podido usar el correo: " + e?.message })) : { error: "El correo solo lo puede usar el administrador." };
-        if (!out.error && block.input?.accion === "borrador") acciones.push({ tipo: "borrador_correo", borrador: out.resultado.borrador });
-        if (!out.error && block.input?.accion === "enviar") acciones.push({ tipo: "correo_enviado", ...out.resultado });
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_HISTORIAL.name) {
-        const out = await historialTool(env, block.input, user).catch((e) => ({ error: "Error al leer el historial: " + e?.message }));
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
-          : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_AVERIAS.name) {
-        const out = await averiasTool(env, block.input, user).catch((e) => ({ error: e.message }));
-        if (!out.error && block.input?.accion === "crear") {
-          const a = out.resultado;
-          const r = await enviarPush(env, "todos", { title: tituloAviso(a), body: [a.descripcion, a.cliente].filter(Boolean).join(" · ").slice(0, 160), url: "/?averias=1", tag: "averia-" + a.id }).catch(() => ({ enviados: 0 }));
-          out.resultado.avisados = r.enviados;
-          out.resultado.nota = `Aviso enviado a ${r.enviados} móvil(es) con los avisos activados. Los demás la verán al abrir DAN.`;
-          acciones.push({ tipo: "averia_creada", titulo: a.titulo });
-        }
-        if (!out.error && block.input?.accion === "avisar_cliente") {
-          const tel = telWhatsApp(out.resultado.telefono);
-          if (tel) acciones.push({ tipo: "whatsapp", abrir: true, whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` });
-        }
-        if (!out.error && block.input?.accion === "aceptar") {
-          const tel = telWhatsApp(out.resultado.telefono);
-          acciones.push({ tipo: "averia", titulo: out.resultado.titulo, whatsapp: tel ? `https://wa.me/${tel}?text=${encodeURIComponent(textoDeCamino(user, out.resultado, block.input.minutos))}` : "" });
-          out.resultado.boton_whatsapp = tel ? "La app muestra un botón para avisar al cliente por WhatsApp." : "No hay teléfono del cliente en la tarjeta: no se puede avisar por WhatsApp.";
-        }
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
-          : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        continue;
-      }
-      if (block.name === TOOL_MANUAL.name) {
-        const out = await manualesTool(env, block.input).catch((e) => ({ error: "Error al leer los manuales: " + e?.message }));
-        if (out.manual) uso.herramientas.manual_abierto = (uso.herramientas.manual_abierto || 0) + 1;
-        results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
-          : { type: "tool_result", tool_use_id: block.id, content: out.contenido });
-        continue;
-      }
-      if (block.name === TOOL_LOCALIZAR.name || block.name === TOOL_MIS_CONSULTAS.name) {
-        const out = block.name === TOOL_LOCALIZAR.name ? await localizarTecnico(env, block.input, user) : await misConsultas(env, user);
-        if (out.error) results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
-        else {
-          const u = out.resultado.ultima_ubicacion;
-          if (u) cited.set(u.google_maps, `Ubicación de ${out.resultado.tecnico} en Google Maps (${u.hora})`);
-          results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        }
-        continue;
-      }
-      if (block.name !== TOOL_PRESUPUESTO.name && block.name !== TOOL_SUBCONTRATA.name) {
-        results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Herramienta desconocida" });
-        continue;
-      }
-      try {
-        const out = block.name === TOOL_SUBCONTRATA.name
-          ? await convertirSubcontrata(env, block.input, user)
-          : await crearPresupuesto(env, block.input, user);
-        if (out.error) {
-          results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
-        } else {
-          presupuestos.push({ ...out.resultado, pdf: out.pdfB64 });
-          const empresa = out.resultado.empresa;
-          const aC = (s) => Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0;
-          if (block.name === TOOL_SUBCONTRATA.name) registrarUso(uso, { subcontratas: { n: 1, coste_c: aC(out.resultado.coste_subcontrata), venta_c: aC(out.resultado.venta_base) } });
-          ctx?.waitUntil?.(registrarPresupuesto(env, { ...out.resultado, cliente: block.input?.cliente?.nombre, titulo: block.input?.titulo, email: block.input?.cliente?.email, telefono: block.input?.cliente?.telefono }, user, block.name === TOOL_SUBCONTRATA.name).catch((e) => console.error("Registro presupuesto", e?.message)));
-          registrarUso(uso, { presupuestos: { [empresa]: { n: 1, base_c: aC(out.resultado.venta_base || out.resultado.base) } }, usuarios: { [user]: { presupuestos: 1 } } });
-          results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
-        }
-      } catch (e) {
-        console.error("Presupuesto", e?.stack || e);
-        results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Error interno al generar el presupuesto." });
-      }
-    }
-    texts.push("\n\n");
-    params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }, { role: "user", content: results }] };
+    break;
   }
-
+  if (/haiku/.test(params.model)) uso.rapidas = 1;
   if (resp.stop_reason === "refusal") return json({ text: "No puedo ayudar con esa petición. Prueba a reformularla.", sources: [], model: params.model });
-  let text = texts.join("").replace(/\n{3,}/g, "\n\n").trim();
+  let text = texts.join("").split(ESCALAR).join("").replace(/\n{3,}/g, "\n\n").trim();
   if (!text) text = "No he podido generar una respuesta. Prueba de nuevo.";
   if (resp.stop_reason === "max_tokens") text += "\n\n(Respuesta cortada por longitud. Pídeme que continúe.)";
 

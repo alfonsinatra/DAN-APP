@@ -52,7 +52,7 @@ export function usoModelo(resp) {
   const u = resp?.usage || {};
   const m = /haiku/.test(resp?.model || "") ? "haiku" : /opus/.test(resp?.model || "") ? "opus" : "sonnet";
   return {
-    tokens: { [m]: { entrada: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), salida: u.output_tokens || 0, cache: u.cache_read_input_tokens || 0 } },
+    tokens: { [m]: { entrada: u.input_tokens || 0, escritura: u.cache_creation_input_tokens || 0, salida: u.output_tokens || 0, cache: u.cache_read_input_tokens || 0 } },
     busquedas_web: u.server_tool_use?.web_search_requests || 0,
   };
 }
@@ -74,7 +74,7 @@ function costeUSD(tokens = {}, busquedas = 0) {
   let c = busquedas * BUSQUEDA_USD;
   for (const [m, t] of Object.entries(tokens)) {
     const p = PRECIOS[m] || PRECIOS.sonnet;
-    c += ((t.entrada || 0) * p.in + (t.salida || 0) * p.out + (t.cache || 0) * p.cache) / 1e6;
+    c += ((t.entrada || 0) * p.in + (t.escritura || 0) * p.in * 1.25 + (t.salida || 0) * p.out + (t.cache || 0) * p.cache) / 1e6; // escribir en caché cuesta 1,25 veces la entrada; leerla, una décima parte
   }
   return c;
 }
@@ -112,6 +112,10 @@ export async function resumen(env, dias, hastaF) {
     horas,
     por_dia: porDia,
     coste_api_usd: Math.round(costeUSD(t.tokens, t.busquedas_web) * 100) / 100,
+    coste_por_consulta_cent: t.consultas ? Math.round((costeUSD(t.tokens, t.busquedas_web) / t.consultas) * 1000) / 10 : 0,
+    consultas_rapidas: t.rapidas || 0,
+    pct_rapidas: t.consultas ? Math.round(((t.rapidas || 0) / t.consultas) * 100) : 0,
+    pct_cache: (() => { let lei = 0, tot = 0; for (const x of Object.values(t.tokens || {})) { lei += x.cache || 0; tot += (x.cache || 0) + (x.entrada || 0) + (x.escritura || 0); } return tot ? Math.round((lei / tot) * 100) : 0; })(),
   };
 }
 

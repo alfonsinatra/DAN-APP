@@ -557,7 +557,7 @@ async function cargarStats(dias) {
     const maxD = Math.max(1, ...r.por_dia.map((d) => d.consultas));
     body.innerHTML =
       `<div class="stats-grid">${tarjeta(r.consultas, "consultas")}${tarjeta(r.usuarios_activos, "usuarios activos")}${tarjeta(r.dictados, "dictados por voz")}${tarjeta(r.fotos + r.pdfs, "fotos y PDF")}` +
-      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}</div>` +
+      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}${r.coste_por_consulta_cent != null ? tarjeta(String(r.coste_por_consulta_cent).replace(".", ",") + " ¢", "coste por consulta") + tarjeta((r.pct_rapidas || 0) + " %", "consultas en modo barato") + tarjeta((r.pct_cache || 0) + " %", "texto leído de la caché") : ""}</div>` +
       `<h4>Presupuestos</h4><div class="stat-line">DOTICS: <b>${r.presupuestos.DOTICS.n}</b> · ${e(r.presupuestos.DOTICS.importe)}</div>` +
       `<div class="stat-line">NANS: <b>${r.presupuestos.NANS.n}</b> · ${e(r.presupuestos.NANS.importe)}</div>` +
       (r.subcontratas.n ? `<div class="stat-line">Subcontratas: coste ${e(r.subcontratas.coste)} → venta ${e(r.subcontratas.venta)} (<b>+${e(r.subcontratas.margen)}</b>)</div>` : "") +
@@ -602,6 +602,8 @@ function ceoBadges() {
   const v = { tecnico: num("averiasBadge"), marketing: num("ceoLeadsBadge"), rrhh: +portalAvisos.rrhh || 0, administracion: +portalAvisos.cae || 0, direccion: 0 };
   let total = 0;
   for (const [k, n] of Object.entries(v)) { const e = $("ceoDep-" + k); if (!e) continue; e.textContent = n > 9 ? "9+" : String(n); e.classList.toggle("hidden", !n); total += n; }
+  // El mismo número en la herramienta concreta, para saber dónde están los pendientes
+  for (const [id, n] of [["ceoTool-averias", v.tecnico], ["ceoTool-cae", v.administracion], ["ceoTool-rrhh", v.rrhh]]) { const e = $(id); if (e) { e.textContent = n > 9 ? "9+" : String(n); e.classList.toggle("hidden", !n); } }
   $("ceoBadge").textContent = total > 9 ? "9+" : String(total); $("ceoBadge").classList.toggle("hidden", !total);
 }
 $("ceoMenu").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = async () => {
@@ -613,6 +615,7 @@ $("ceoMenu").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = asyn
   if (a === "vacequipo") return abrirRRHH("equipo");
   if (a === "legal") return abrirLegal();
   if (a === "cae") return abrirCAE("resumen");
+  if (a === "averias_pend") return abrirAverias();
   if (a === "gastos") return abrirGastos("equipo");
   if (a === "personal") return abrirPersonal();
   if (a === "fichajes") { fichVista = "hoy"; fichDetalle = null; return abrirFichajes(); }
