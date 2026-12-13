@@ -614,8 +614,14 @@ $("ceoMenu").querySelectorAll("button").forEach((b) => (b.onclick = async () => 
     try {
       const st = await api("/api/correo/estado", {});
       if (!st.configurado) return addMessage("assistant", "📧 Para leer tu correo falta registrar DAN en Microsoft (MS_CLIENT_ID, MS_CLIENT_SECRET y MS_TENANT en Cloudflare). Te he dejado los pasos en el chat del proyecto.", { error: true });
-      if (a === "correo_conectar" || !st.cuentas.length) {
-        if (st.cuentas.length) addMessage("assistant", `📧 Ya tienes conectado: ${st.cuentas.join(", ")}. Te llevo a Microsoft para añadir otra cuenta…`);
+      if (a === "correo_conectar" && st.cuentas.length) {
+        // Ya está conectado: se informa y solo se vuelve a Microsoft si lo pide
+        const d = addMessage("assistant", `📧 Tu correo ya está conectado: ${st.cuentas.join(", ")}. No hace falta hacer nada más. Si algún día deja de leerlo (por ejemplo, tras cambiar la contraseña), pulsa «Volver a conectar».`);
+        const bt = document.createElement("button"); bt.className = "btn fich-mini"; bt.textContent = "🔗 Volver a conectar";
+        bt.onclick = async () => { try { const r = await api("/api/correo/conectar", {}); location.href = r.url; } catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); } };
+        d.appendChild(bt); return;
+      }
+      if (!st.cuentas.length) {
         const r = await api("/api/correo/conectar", {});
         location.href = r.url; return;
       }
@@ -1010,7 +1016,7 @@ async function abrirStatsCarolina(periodo) {
       `<button class="car-kpi alerta" data-p="sin"><b>${d.sin_contestar}</b><span>Sin contestar</span></button>`;
     const fmt = (iso) => new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     const lect = d.lectura ? `Última lectura: ${fmt(d.lectura.fecha)} · ${e(d.lectura.via)} · ` + d.lectura.buzones.map((b) => `${e(b.buzon)} ${b.error ? "⚠️ " + e(b.error) : "✅"}`).join(" · ") +
-      (d.historico_importado ? ` · Último año importado el ${fmt(d.historico_importado)}${d.lectura.historico ? ` (${d.lectura.historico.encontrados} avisos)` : ""}` : "") : "Todavía no se ha leído el correo (se lee cada 5 minutos cuando está conectado en 👑 → Conectar mi correo).";
+      (d.historico_importado ? ` · Último año importado el ${fmt(d.historico_importado)}${d.lectura.historico ? ` (${d.lectura.historico.encontrados} avisos)` : ""}` : "") : "Todavía no se ha leído el correo. Se lee cada 5 minutos: si acabas de conectarlo, en unos minutos aparece aquí la última lectura.";
     $("leadsBody").innerHTML =
       `<div class="car-kpis">${tarjetas}</div>` +
       `<div class="small car-lectura">${lect} <button class="mini car-releer">🔄 Releer el último año</button></div>` +
@@ -2972,6 +2978,7 @@ async function start() {
     colaEnviar();
     cargarAverias(new URLSearchParams(location.search).has("averias"));
     $("ceoSpotify").classList.toggle("hidden", !s.spotify);
+    if (s.admin) api("/api/correo/estado", {}).then((st) => { if (st.cuentas?.length) $("ceoCorreoConectar").innerHTML = `✅ <span>Correo conectado (${escF(st.cuentas[0])})</span>`; }).catch(() => {});
     const qs = new URLSearchParams(location.search).get("spotify");
     if (qs) { window.history.replaceState(null, "", "/"); addMessage("assistant", qs === "ok" ? "🎵 Spotify conectado. Solo tú lo puedes usar. Prueba: «pon a Estopa» o «pon una lista de rock». Ten la app de Spotify abierta en el móvil." : qs === "cancelado" ? "🎵 Has cancelado la conexión de Spotify." : "⚠️ No se ha podido conectar Spotify (" + qs + "). Vuelve a probar desde 👑 → Mi Spotify.", { error: qs !== "ok" && qs !== "cancelado" }); }
     const qc = new URLSearchParams(location.search).get("correo");
