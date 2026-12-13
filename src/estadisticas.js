@@ -70,7 +70,7 @@ export async function leerPeriodo(env, dias, hasta) {
   return { desde: fechas[0], hasta: hoy, dias, total, porDia };
 }
 
-function costeUSD(tokens = {}, busquedas = 0) {
+export function costeUSD(tokens = {}, busquedas = 0) {
   let c = busquedas * BUSQUEDA_USD;
   for (const [m, t] of Object.entries(tokens)) {
     const p = PRECIOS[m] || PRECIOS.sonnet;

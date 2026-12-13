@@ -656,6 +656,7 @@ $("ceoMenu").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = asyn
     return a === "presupuestos" ? cargarPresupuestos(tab) : cargarEquipo(tab);
   }
   if (a === "donde") { openCompose(true); textInput.value = "¿Dónde está "; autoGrow(); return; }
+  if (a === "consultas") { releaseMic(); $("statsPanel").classList.remove("hidden"); return cargarConsultas(document.querySelector('.stats-tab[data-vista="consultas"]')); }
   if (a === "facturas_ia") {
     addMessage("assistant", "🧾 Buscando recibos de Anthropic en tu correo…");
     try { const r = await api("/api/ceo/facturas-ia", {}); addMessage("assistant", r.ok ? (r.nuevas ? `🧾 ${r.nuevas} recibo${r.nuevas > 1 ? "s" : ""} nuevo${r.nuevas > 1 ? "s" : ""} reenviado${r.nuevas > 1 ? "s" : ""} a Sandra y apuntado${r.nuevas > 1 ? "s" : ""} en 📊.` : "🧾 No hay recibos nuevos de Anthropic (los ya enviados no se repiten). Lo reviso solo cada hora.") : "⚠️ No he podido leer el correo.", { error: !r.ok }); }
@@ -699,8 +700,34 @@ $("statsClose").onclick = () => $("statsPanel").classList.add("hidden");
 document.querySelectorAll(".stats-tab").forEach((b) => (b.onclick = () => {
   if (b.dataset.vista === "presupuestos") return cargarPresupuestos(b);
   if (b.dataset.vista === "equipo") return cargarEquipo(b);
+  if (b.dataset.vista === "consultas") return cargarConsultas(b);
   cargarStats(+b.dataset.dias);
 }));
+
+// Consultas por persona: cuántas, coste, temas y qué preguntó (solo Dirección; se guardan 12 meses)
+async function cargarConsultas(btn, mes) {
+  activarTab(btn);
+  const e = escapeHtml;
+  const ahora = new Date(), mesAct = ahora.toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 7);
+  const mesAnt = new Date(Date.UTC(+mesAct.slice(0, 4), +mesAct.slice(5) - 2, 15)).toISOString().slice(0, 7);
+  mes = mes || mesAct;
+  try {
+    const r = await api("/api/ceo/consultas", { mes });
+    const nom = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 15).toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+    const tarjeta = (n, t) => `<div class="stat"><div class="stat-n">${e(String(n))}</div><div class="stat-t">${e(t)}</div></div>`;
+    const usd = (v) => String(v).replace(".", ",") + " $";
+    $("statsBody").innerHTML =
+      `<div class="stats-tabs"><button class="btn stats-tab ${mes === mesAct ? "active" : ""}" data-cm="${mesAct}">${e(nom(mesAct))}</button><button class="btn stats-tab ${mes === mesAnt ? "active" : ""}" data-cm="${mesAnt}">${e(nom(mesAnt))}</button></div>` +
+      `<div class="stats-grid">${tarjeta(r.total, "consultas")}${tarjeta(usd(r.coste_usd), "coste IA")}${tarjeta(r.personas.length, "personas")}</div>` +
+      (r.temas.length ? `<h4>Temas</h4><div class="stat-line">${r.temas.map((t) => `${e(t.tema)}: <b>${t.n}</b>`).join(" · ")}</div>` : "") +
+      `<h4>Por persona</h4>` + (r.personas.length ? r.personas.map((p) => `<details class="cons-p"><summary><b>${e(p.user)}</b> · ${p.consultas} consultas · ${usd(p.coste_usd)} <span class="small">(${String(p.coste_medio_cent).replace(".", ",")} ¢/consulta)</span></summary>
+        <div class="small">${p.temas.map((t) => `${e(t.tema)} ${t.n}`).join(" · ")}</div>
+        ${p.lista.slice(0, 200).map((x) => `<div class="cons-q"><span class="small">${e(new Date(x.ts).toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))} · ${e(x.tema)}${x.foto ? " · 📷" : ""} · ${String(x.c).replace(".", ",")} $</span><br>${e(x.t || "(sin texto)")}</div>`).join("")}</details>`).join("")
+        : `<div class="stat-line">Aún no hay consultas registradas este mes.</div>`) +
+      `<div class="stat-line small">Se registran desde el ${e(new Date(r.desde + "T12:00:00").toLocaleDateString("es-ES"))} (aviso por escrito a los trabajadores) y se borran solas a los ${r.conservacion_meses} meses. Solo las ve la Dirección. El día 1 te llega el listado completo en el informe del mes.</div>`;
+    $("statsBody").querySelectorAll("[data-cm]").forEach((b2) => (b2.onclick = () => cargarConsultas(btn, b2.dataset.cm)));
+  } catch (err) { $("statsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
+}
 
 function activarTab(btn) {
   document.querySelectorAll(".stats-tab").forEach((x) => x.classList.toggle("active", x === btn));

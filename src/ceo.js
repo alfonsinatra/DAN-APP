@@ -14,6 +14,7 @@ import { resumenAverias } from "./trello.js";
 import { leerLeads } from "./leads.js";
 import { datosEquipo } from "./gastos.js";
 import { facturadoIA, fmtImportes } from "./factura-ia.js";
+import { informeConsultas, csvConsultas } from "./consultas.js";
 
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -312,6 +313,7 @@ export async function datosInformeMensual(env, m) {
     datosEquipo(env, m).catch(() => null),
   ]);
   const ia = await facturadoIA(env, m).catch(() => null);
+  const consultas = await informeConsultas(env, m).catch(() => null);
   const cuenta = (acc) => avs.filter((x) => x.accion === acc).length;
   const porTec = {};
   for (const x of avs.filter((x) => x.accion === "resuelta")) porTec[x.tecnico] = (porTec[x.tecnico] || 0) + 1;
@@ -324,6 +326,7 @@ export async function datosInformeMensual(env, m) {
       sin_contestar: n((l) => l.estado === "nuevo"), ganados: n((l) => l.estado === "ganado"), perdidos: n((l) => l.estado === "perdido"),
       respuesta_media_horas: resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null },
     ia_facturado: ia,
+    consultas,
     gastos: gastos ? { empresa: gastos.total.empresa, propio: gastos.total.propio, a_devolver: gastos.total.a_devolver, tickets: gastos.personas.reduce((a, p) => a + p.tickets.filter((t) => !t.anulado).length, 0) } : null,
   };
 }
@@ -354,9 +357,12 @@ ${tabla(Object.entries(a.resueltas_por_tecnico).sort((x, y) => y[1] - x[1]).map(
 <h3 style="color:#F58C26">Partes y horas por técnico</h3><p>${d.horas.partes} partes (DOTICS ${st.partes.DOTICS} · NANS ${st.partes.NANS})</p>
 ${tabla(d.horas.por_tecnico.map((t) => [t.tecnico, `${t.horas} h`, `${t.partes} partes`]))}
 <h3 style="color:#F58C26">Coste de la IA</h3><p>Estimado por DAN: ${st.coste_api_usd} USD (${st.coste_por_consulta_cent} céntimos por consulta; ${st.pct_rapidas} % en modo barato).${d.ia_facturado ? ` Facturado por Anthropic en el mes: <b>${esc(fmtImportes(d.ia_facturado.mes_total))}</b> (${d.ia_facturado.n_mes} recibos) · en el año: ${esc(fmtImportes(d.ia_facturado.anio_total))}.` : ""}</p>
+${d.consultas && d.consultas.total ? `<h3 style="color:#F58C26">Consultas a DAN por persona</h3><p>${d.consultas.total} consultas registradas · coste ${d.consultas.coste_usd} USD. Temas: ${esc(d.consultas.temas.slice(0, 6).map((t) => `${t.tema} ${t.n}`).join(" · "))}. El listado completo de preguntas va adjunto (CSV para Excel).</p>
+${tabla(d.consultas.personas.map((p) => [p.user, `${p.consultas} consultas`, `${p.coste_usd} USD`, p.temas.slice(0, 3).map((t) => `${t.tema} ${t.n}`).join(", ")]))}` : ""}
 <h3 style="color:#F58C26">Gastos y tickets</h3>${g ? `<p>${g.tickets} tickets · pagado por la empresa ${eurN(g.empresa)} · pagado por empleados ${eurN(g.propio)} · pendiente de devolver hoy ${eurN(g.a_devolver)}</p>` : "<p>Sin datos.</p>"}
 <p style="color:#888;font-size:12px">Errores de DAN en el mes: ${st.errores}. Informe automático de DAN, día 1 de cada mes. También lo puedes pedir en 👑 → Dirección → Informe del mes.</p></div>`;
-  const r = await enviarEmail(env, { microsoft: true, from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Informe mensual · ${nomMes}`, html });
+  const adjuntos = d.consultas && d.consultas.total ? [{ filename: `Consultas-DAN-${m}.csv`, content: btoa(unescape(encodeURIComponent(csvConsultas(d.consultas)))) }] : [];
+  const r = await enviarEmail(env, { microsoft: true, from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Informe mensual · ${nomMes}`, html, ...(adjuntos.length ? { attachments: adjuntos } : {}) });
   if (!r.ok) { if (!forzar) await env.DAN_KV.delete(k); return { ok: false, motivo: "No se pudo enviar el correo." }; }
   if (!forzar) await env.DAN_KV.put(k, new Date().toISOString());
   return { ok: true, mes: m, to };

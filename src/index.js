@@ -12,6 +12,7 @@ import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHec
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
 import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras, informeMensualCEO, cronInformeMensual } from "./ceo.js";
+import { registrarConsulta, informeConsultas } from "./consultas.js";
 import { cronFacturasIA, procesarFacturasIA, facturadoIA } from "./factura-ia.js";
 import { esSencilla, SOLO_SONNET, INSTRUCCION_HAIKU, ESCALAR, conCache, recortar } from "./enrutar.js";
 import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "./servicio.js";
@@ -123,6 +124,7 @@ export default {
           return json(e);
         }
         if (url.pathname === "/api/ceo/resumen-semanal") return json(await resumenSemanal(env));
+        if (url.pathname === "/api/ceo/consultas") return json(await informeConsultas(env, b.mes));
         if (url.pathname === "/api/ceo/facturas-ia") return json(await procesarFacturasIA(env, { horas: 24 * 45 }));
         if (url.pathname === "/api/ceo/informe-mensual") return json(await informeMensualCEO(env, { mes: b.mes, forzar: true }));
         if (url.pathname === "/api/ceo/reclamado") return json(await marcarReclamado(env, b.numero));
@@ -726,6 +728,8 @@ async function chat(request, env, user, ctx) {
   if (resp.stop_reason === "max_tokens") text += "\n\n(Respuesta cortada por longitud. Pídeme que continúe.)";
 
   registrar(env, ctx, user, uso);
+  // Registro de la consulta para el informe de Dirección (texto, tema y coste; 12 meses)
+  ctx?.waitUntil?.(registrarConsulta(env, user, { texto: String(body.messages.at(-1)?.content || ""), uso, modelo: resp.model || params.model, foto: !!img, pdf: hayPdf }).catch((e) => console.error("Registro consulta", e?.message)));
   const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
   return json({ text, sources, presupuestos, parte, acciones, model: resp.model || params.model });
 }
