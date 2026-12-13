@@ -557,7 +557,7 @@ async function cargarStats(dias) {
     const maxD = Math.max(1, ...r.por_dia.map((d) => d.consultas));
     body.innerHTML =
       `<div class="stats-grid">${tarjeta(r.consultas, "consultas")}${tarjeta(r.usuarios_activos, "usuarios activos")}${tarjeta(r.dictados, "dictados por voz")}${tarjeta(r.fotos + r.pdfs, "fotos y PDF")}` +
-      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}${r.coste_por_consulta_cent != null ? tarjeta(String(r.coste_por_consulta_cent).replace(".", ",") + " ¢", "coste por consulta") + tarjeta((r.pct_rapidas || 0) + " %", "consultas en modo barato") + tarjeta((r.pct_cache || 0) + " %", "texto leído de la caché") : ""}</div>` +
+      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}${r.coste_por_consulta_cent != null ? tarjeta(String(r.coste_por_consulta_cent).replace(".", ",") + " ¢", "coste por consulta") + tarjeta((r.pct_rapidas || 0) + " %", "consultas en modo barato") + tarjeta((r.pct_cache || 0) + " %", "texto leído de la caché") : ""}${r.ia_facturado ? tarjeta(Object.entries(r.ia_facturado.mes_total).map(([m, v]) => v.toLocaleString("es-ES", { minimumFractionDigits: 2 }) + (m === "EUR" ? " €" : " $")).join(" + ") || "0", "facturado por Anthropic este mes") + tarjeta(Object.entries(r.ia_facturado.anio_total).map(([m, v]) => v.toLocaleString("es-ES", { minimumFractionDigits: 2 }) + (m === "EUR" ? " €" : " $")).join(" + ") || "0", "facturado en el año") : ""}</div>` +
       `<h4>Presupuestos</h4><div class="stat-line">DOTICS: <b>${r.presupuestos.DOTICS.n}</b> · ${e(r.presupuestos.DOTICS.importe)}</div>` +
       `<div class="stat-line">NANS: <b>${r.presupuestos.NANS.n}</b> · ${e(r.presupuestos.NANS.importe)}</div>` +
       (r.subcontratas.n ? `<div class="stat-line">Subcontratas: coste ${e(r.subcontratas.coste)} → venta ${e(r.subcontratas.venta)} (<b>+${e(r.subcontratas.margen)}</b>)</div>` : "") +
@@ -656,6 +656,12 @@ $("ceoMenu").querySelectorAll("button[data-a]").forEach((b) => (b.onclick = asyn
     return a === "presupuestos" ? cargarPresupuestos(tab) : cargarEquipo(tab);
   }
   if (a === "donde") { openCompose(true); textInput.value = "¿Dónde está "; autoGrow(); return; }
+  if (a === "facturas_ia") {
+    addMessage("assistant", "🧾 Buscando recibos de Anthropic en tu correo…");
+    try { const r = await api("/api/ceo/facturas-ia", {}); addMessage("assistant", r.ok ? (r.nuevas ? `🧾 ${r.nuevas} recibo${r.nuevas > 1 ? "s" : ""} nuevo${r.nuevas > 1 ? "s" : ""} reenviado${r.nuevas > 1 ? "s" : ""} a Sandra y apuntado${r.nuevas > 1 ? "s" : ""} en 📊.` : "🧾 No hay recibos nuevos de Anthropic (los ya enviados no se repiten). Lo reviso solo cada hora.") : "⚠️ No he podido leer el correo.", { error: !r.ok }); }
+    catch (err) { addMessage("assistant", "⚠️ " + err.message, { error: true }); }
+    return;
+  }
   if (a === "informe_mes") {
     addMessage("assistant", "📨 Preparando el informe del mes y enviándolo a tu correo…");
     try { const r = await api("/api/ceo/informe-mensual", {}); addMessage("assistant", r.ok ? `📨 Informe de ${r.mes} enviado a tu correo.` : "⚠️ No se ha podido enviar el informe.", { error: !r.ok }); }

@@ -12,6 +12,7 @@ import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHec
 import { TOOL_ESTADISTICAS, estadisticasTool, registrar, usoModelo, resumen, enviarResumen } from "./estadisticas.js";
 import { esAdmin } from "./recordatorios.js";
 import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras, informeMensualCEO, cronInformeMensual } from "./ceo.js";
+import { cronFacturasIA, procesarFacturasIA, facturadoIA } from "./factura-ia.js";
 import { esSencilla, SOLO_SONNET, INSTRUCCION_HAIKU, ESCALAR, conCache, recortar } from "./enrutar.js";
 import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "./servicio.js";
 import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
@@ -58,6 +59,8 @@ export default {
       ctx.waitUntil(cronGastos(env).catch((e) => console.error("Gastos", e?.message)));
       // Informe mensual al CEO: el día 1 desde las 07:00, una sola vez
       ctx.waitUntil(cronInformeMensual(env).catch((e) => console.error("Informe mensual", e?.message)));
+      // Recibos de Anthropic (los reenvía el Gmail de Alfonso a su correo de Microsoft) -> a Sandra y a estadísticas, cada hora
+      ctx.waitUntil(cronFacturasIA(env).catch((e) => console.error("Facturas IA", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
@@ -120,6 +123,7 @@ export default {
           return json(e);
         }
         if (url.pathname === "/api/ceo/resumen-semanal") return json(await resumenSemanal(env));
+        if (url.pathname === "/api/ceo/facturas-ia") return json(await procesarFacturasIA(env, { horas: 24 * 45 }));
         if (url.pathname === "/api/ceo/informe-mensual") return json(await informeMensualCEO(env, { mes: b.mes, forzar: true }));
         if (url.pathname === "/api/ceo/reclamado") return json(await marcarReclamado(env, b.numero));
         if (url.pathname === "/api/ceo/encuestas") return json(await resumenEncuestas(env, 6));
@@ -131,7 +135,7 @@ export default {
         if (!env.DAN_KV) return json({ error: "Estadísticas no disponibles (falta KV)" }, 501);
         const b = await request.json().catch(() => ({}));
         const dias = Math.min(90, Math.max(1, parseInt(b.dias, 10) || 1));
-        return json(url.pathname === "/api/stats" ? await resumen(env, dias) : await enviarResumen(env, dias, user));
+        return json(url.pathname === "/api/stats" ? { ...(await resumen(env, dias)), ia_facturado: await facturadoIA(env).catch(() => null) } : await enviarResumen(env, dias, user));
       }
       if (url.pathname === "/api/agenda") {
         const admin = esAdmin(env, user);

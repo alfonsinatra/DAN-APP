@@ -13,6 +13,7 @@ import { EMPRESAS } from "./empresas.js";
 import { resumenAverias } from "./trello.js";
 import { leerLeads } from "./leads.js";
 import { datosEquipo } from "./gastos.js";
+import { facturadoIA, fmtImportes } from "./factura-ia.js";
 
 const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
@@ -310,6 +311,7 @@ export async function datosInformeMensual(env, m) {
     leerLeads(env, 14).catch(() => []).then((l) => l.filter((x) => x.estado !== "anterior" && x.creado && diaMadrid(x.creado).startsWith(m))),
     datosEquipo(env, m).catch(() => null),
   ]);
+  const ia = await facturadoIA(env, m).catch(() => null);
   const cuenta = (acc) => avs.filter((x) => x.accion === acc).length;
   const porTec = {};
   for (const x of avs.filter((x) => x.accion === "resuelta")) porTec[x.tecnico] = (porTec[x.tecnico] || 0) + 1;
@@ -321,6 +323,7 @@ export async function datosInformeMensual(env, m) {
     carolina: { total: leads.length, averias: n((l) => l.tipo === "averia"), instalaciones: n((l) => l.tipo === "instalacion"), otros: n((l) => l.tipo === "otro"),
       sin_contestar: n((l) => l.estado === "nuevo"), ganados: n((l) => l.estado === "ganado"), perdidos: n((l) => l.estado === "perdido"),
       respuesta_media_horas: resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null },
+    ia_facturado: ia,
     gastos: gastos ? { empresa: gastos.total.empresa, propio: gastos.total.propio, a_devolver: gastos.total.a_devolver, tickets: gastos.personas.reduce((a, p) => a + p.tickets.filter((t) => !t.anulado).length, 0) } : null,
   };
 }
@@ -350,6 +353,7 @@ ${tabla(Object.entries(a.resueltas_por_tecnico).sort((x, y) => y[1] - x[1]).map(
 <h3 style="color:#F58C26">Carolina (chatbot telefónico)</h3><p>${c.total} avisos · averías ${c.averias} · instalaciones ${c.instalaciones} · otros ${c.otros} · ganados ${c.ganados} · perdidos ${c.perdidos} · sin contestar ${c.sin_contestar}${c.respuesta_media_horas != null ? ` · respuesta media ${c.respuesta_media_horas} h` : ""}</p>
 <h3 style="color:#F58C26">Partes y horas por técnico</h3><p>${d.horas.partes} partes (DOTICS ${st.partes.DOTICS} · NANS ${st.partes.NANS})</p>
 ${tabla(d.horas.por_tecnico.map((t) => [t.tecnico, `${t.horas} h`, `${t.partes} partes`]))}
+<h3 style="color:#F58C26">Coste de la IA</h3><p>Estimado por DAN: ${st.coste_api_usd} USD (${st.coste_por_consulta_cent} céntimos por consulta; ${st.pct_rapidas} % en modo barato).${d.ia_facturado ? ` Facturado por Anthropic en el mes: <b>${esc(fmtImportes(d.ia_facturado.mes_total))}</b> (${d.ia_facturado.n_mes} recibos) · en el año: ${esc(fmtImportes(d.ia_facturado.anio_total))}.` : ""}</p>
 <h3 style="color:#F58C26">Gastos y tickets</h3>${g ? `<p>${g.tickets} tickets · pagado por la empresa ${eurN(g.empresa)} · pagado por empleados ${eurN(g.propio)} · pendiente de devolver hoy ${eurN(g.a_devolver)}</p>` : "<p>Sin datos.</p>"}
 <p style="color:#888;font-size:12px">Errores de DAN en el mes: ${st.errores}. Informe automático de DAN, día 1 de cada mes. También lo puedes pedir en 👑 → Dirección → Informe del mes.</p></div>`;
   const r = await enviarEmail(env, { microsoft: true, from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", to, subject: `[DAN] Informe mensual · ${nomMes}`, html });

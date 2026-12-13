@@ -322,3 +322,37 @@ export async function enviarBorrador(env, user, id) {
   return { resultado: { enviado: true, desde: bor.desde, para: bor.para, asunto: bor.asunto, respuesta: !!bor.responder_a_id } };
 }
 export async function descartarBorrador(env, user, id) { await env.DAN_KV.delete(`ms:borrador:${norm(user)}:${String(id || "").replace(/[^\w-]/g, "")}`); return { ok: true }; }
+
+// ---------- Facturas de Anthropic (las reenvía el Gmail de Alfonso a su correo de Microsoft) ----------
+// Busca en los buzones conectados correos recientes que hablen de Anthropic y sean recibo/factura.
+export async function correosFacturaIA(env, { horas = 72 } = {}) {
+  if (!correoConfigurado(env)) return [];
+  const lst = await env.DAN_KV.list({ prefix: "ms:cuentas:" });
+  const desde = new Date(Date.now() - horas * 36e5).toISOString();
+  const out = []; const vistos = new Set();
+  for (const k of lst.keys) {
+    const user = k.name.slice("ms:cuentas:".length);
+    for (const b of (await buzones(env, user)).filter((x) => x.base === "/me")) {
+      try {
+        const j = await graph(env, user, b.cuenta, `/me/mailFolders/inbox/messages?$search=${encodeURIComponent('"Anthropic"')}&$top=25&$select=id,subject,from,receivedDateTime,body,internetMessageId,hasAttachments`);
+        for (const m of j.value || []) {
+          if (m.receivedDateTime < desde) continue;
+          const txt = String(m.body?.content || "");
+          const asunto = String(m.subject || "");
+          if (!/anthropic/i.test(asunto + " " + (m.from?.emailAddress?.address || "") + " " + (m.from?.emailAddress?.name || "") + " " + txt.slice(0, 3000))) continue;
+          if (!/receipt|invoice|recibo|factura|payment|pago|credit/i.test(asunto)) continue;
+          // Nunca lo que DAN ya reenvió (RV:/FW:) ni lo enviado desde la propia cuenta: evita bucles
+          if (/^\s*(rv|fw|fwd|re|reenv)\s*:/i.test(asunto) || String(m.from?.emailAddress?.address || "").toLowerCase() === String(b.cuenta.email || "").toLowerCase()) continue;
+          const clave = m.internetMessageId || m.id;
+          if (vistos.has(clave)) continue; vistos.add(clave);
+          out.push({ user, cuenta: b.cuenta, id: m.id, clave, asunto, fecha: m.receivedDateTime, texto: txt.slice(0, 6000), adjuntos: !!m.hasAttachments });
+        }
+      } catch (e) { console.error("Facturas IA", e.message); }
+    }
+  }
+  return out;
+}
+// Reenvía el correo original (con sus PDF) desde el buzón donde está
+export async function reenviarCorreo(env, f, to, comentario) {
+  return graphPost(env, f.user, f.cuenta, `/me/messages/${encodeURIComponent(f.id)}/forward`, { comment: comentario || "", toRecipients: destinatarios(to) });
+}
