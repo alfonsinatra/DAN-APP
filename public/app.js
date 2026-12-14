@@ -2815,23 +2815,43 @@ const INICIO_PARTE = "Vamos con el parte de trabajo. Cuéntame la avería: el cl
 // Al pulsar Parte, DAN pregunta primero para qué empresa es (cada una tiene su formato de parte)
 const PREGUNTA_EMPRESA_PARTE = "Vamos con el parte. ¿Para qué empresa es? ASSA ABLOY, DOTICS o NANS.";
 const INICIO_PARTE_ASSA = "Parte de servicio posventa de ASSA ABLOY. Cuéntame el trabajo: cliente, dirección y localidad, qué habéis hecho, cómo queda el producto (no usar, operativo o en perfecto estado), si habéis usado elevador, los técnicos, las horas y el desplazamiento. Si tienes el número de aviso de ASSA, dímelo también.";
-$("btnParte").onclick = () => {
+// Averías de Trello que puede ser este parte: la que tiene en curso y las asignadas a él (en curso o con él como miembro)
+function averiasParaParte() {
+  const d = averiasCache || {}, yo = String(store.name || "").toLowerCase();
+  const mia = (t) => String(t || "").toLowerCase().split(/\s*,\s*/).includes(yo);
+  const out = [];
+  if (d.activa) out.push({ ...d.activa, activa: true });
+  for (const a of [...(d.en_curso || []).filter((x) => mia(x.tecnico)), ...(d.averias || []).filter((x) => mia(x.asignados))]) if (!out.some((o) => o.id === a.id)) out.push(a);
+  return out.slice(0, 4);
+}
+$("btnParte").onclick = async () => {
   if (busy) return;
   stopSpeaking();
+  if (!averiasCache) await cargarAverias().catch(() => {});
+  const avs = averiasParaParte();
+  const pregunta = avs.length ? "Vamos con el parte. ¿Es de una de tus averías de Trello? Si no, dime para qué empresa es: ASSA ABLOY, DOTICS o NANS." : PREGUNTA_EMPRESA_PARTE;
   history.push({ role: "user", content: "Quiero hacer un parte de trabajo." });
-  history.push({ role: "assistant", content: PREGUNTA_EMPRESA_PARTE });
+  history.push({ role: "assistant", content: pregunta });
   store.history = history;
   addMessage("user", "📋 Parte de trabajo");
-  const div = addMessage("assistant", PREGUNTA_EMPRESA_PARTE);
+  const div = addMessage("assistant", pregunta);
   const box = document.createElement("div");
   box.className = "emp-opc";
-  box.innerHTML = `<button class="btn emp assa" data-emp="ASSA ABLOY"><b>ASSA ABLOY</b><small>Parte de servicio posventa</small></button>
+  box.innerHTML = avs.map((a, i) => `<button class="btn emp av-parte-op" data-av="${i}" style="grid-column:1/-1"><b>🔧 ${escapeHtml(String(a.titulo || "").slice(0, 70))}</b><small>${a.activa ? "Avería en curso" : "Avería de Trello asignada a ti"}${a.urgente ? " · URGENTE" : ""}</small></button>`).join("") + `<button class="btn emp assa" data-emp="ASSA ABLOY"><b>ASSA ABLOY</b><small>Parte de servicio posventa</small></button>
     <button class="btn emp" data-emp="DOTICS"><b>DOTICS</b><small>Parte propio</small></button>
     <button class="btn emp" data-emp="NANS"><b>NANS</b><small>Parte propio</small></button>`;
-  box.querySelectorAll("button").forEach((b) => b.onclick = () => {
+  box.querySelectorAll("button").forEach((b) => b.onclick = async () => {
     if (busy) return;
     box.querySelectorAll("button").forEach((x) => (x.disabled = true));
-    elegirEmpresaParte(b.dataset.emp);
+    if (b.dataset.emp) return elegirEmpresaParte(b.dataset.emp);
+    const av = avs[+b.dataset.av];
+    try {
+      if (!av.activa) { await api("/api/averias/vincular", { id: av.id }); cargarAverias().catch(() => {}); }
+      send(`Quiero hacer el parte de la avería ${av.activa ? "en curso" : "de Trello"}: ${av.titulo}.`);
+    } catch (e) {
+      addMessage("assistant", "No he podido vincular la avería: " + e.message, { error: true });
+      box.querySelectorAll("button").forEach((x) => (x.disabled = false));
+    }
   });
   (div || log.lastElementChild)?.appendChild(box);
   conversa = true;
