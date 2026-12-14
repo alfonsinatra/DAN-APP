@@ -90,6 +90,9 @@ body.typing .stage { --stage: min(60vw, 26vh); }
 .text-row textarea { flex: 1; resize: none; max-height: 120px; background: rgba(5, 15, 30, .9); color: var(--text); border: 1px solid var(--line);
   border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 16px; }
 .send { width: 52px; height: 44px; font-size: 18px; }
+.dificil { width: 44px; height: 44px; font-size: 18px; padding: 0; opacity: .55; }
+.dificil.on { opacity: 1; border-color: var(--orange, #F58C26); box-shadow: 0 0 10px rgba(245,140,38,.6); }
+.dificil-otra { margin-top: 6px; }
 .photo-chip { position: relative; display: inline-block; margin-bottom: 6px; }
 .photo-chip img { height: 64px; border-radius: 8px; border: 1px solid var(--line); }
 .pdf-name { display: inline-block; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; max-width: 70vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,7 +1,7 @@
 // Idioma de cada persona (pref:<usuario>.idioma). Español por defecto para todos (decisión de Alfonso:
 // que se esfuercen en aprender; cada uno puede cambiarlo en «⋯ Más → Idioma»).
 // DAN le habla y le entiende en su idioma, pero todo lo que sale a clientes, oficina y sistemas va en español.
-import Anthropic from "@anthropic-ai/sdk";
+import { clienteIA } from "./gasto.js";
 
 export const IDIOMAS = {
   es: { nombre: "español", whisper: "es", voz: "es-MX-JorgeNeural", xml: "es-ES" },
@@ -28,11 +28,12 @@ export function instruccionIdioma(i) {
 export async function traducirAviso(env, idioma, datos) {
   if (!idioma || idioma === "es" || !env.ANTHROPIC_API_KEY) return datos;
   try {
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const client = clienteIA(env, { usuario: "sistema", origen: "traduccion" });
     const r = await client.messages.create({
       model: env.MODEL_FAST || "claude-haiku-5-5", max_tokens: 400, output_config: { effort: "low" },
       messages: [{ role: "user", content: `Traduce al ${IDIOMAS[idioma].nombre} este aviso de una app de técnicos. Deja igual emojis, nombres propios, direcciones, marcas y números. Responde SOLO con JSON {"title":"…","body":"…"}.\n${JSON.stringify({ title: datos.title || "", body: datos.body || "" })}` }],
     });
+    await client.guardar();
     const j = JSON.parse(r.content.filter((b) => b.type === "text").map((b) => b.text).join("").match(/\{[\s\S]*\}/)?.[0] || "{}");
     return { ...datos, title: String(j.title || datos.title), body: String(j.body || datos.body) };
   } catch { return datos; }

@@ -5,7 +5,7 @@
 // El día 1 a las 7:00 se manda a Sandra un correo con todos los tickets del mes anterior y un PDF resumen.
 // KV: gasto:<AAAA-MM> = [ticket]   gasto:file:<id> = {nombre, mime, b64}   gasto:mov:<usuario> = [reembolsos]
 //     ticket = { id, user, fecha, importe, comercio, concepto, categoria, pago: empresa|propio, subido, anulado, motivo_anulado }
-import Anthropic from "@anthropic-ai/sdk";
+import { clienteIA } from "./gasto.js";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { enviarEmail } from "./correo.js";
 import { EMPRESAS } from "./empresas.js";
@@ -41,11 +41,12 @@ export async function leerTicket(env, user, { archivo } = {}) {
   const mime = archivo.tipo || archivo.mime || "";
   const bloque = mime === "application/pdf" ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: archivo.b64 } }
     : { type: "image", source: { type: "base64", media_type: /^image\/(png|gif|webp)$/.test(mime) ? mime : "image/jpeg", data: archivo.b64 } };
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const client = clienteIA(env, { usuario: user, origen: "ticket" });
   const r = await client.messages.create({
     model: env.MODEL_DOCS || "claude-haiku-5-5", max_tokens: 600, output_config: { effort: "low" },
     messages: [{ role: "user", content: [bloque, { type: "text", text: `Es un ticket o factura de un gasto de un técnico de una empresa española. Hoy es ${madrid().fecha}. Responde SOLO con JSON {"importe": número total pagado (con IVA, punto decimal) o null, "fecha": "AAAA-MM-DD" o null, "comercio": nombre o null, "concepto": qué se compró en pocas palabras (en español), "categoria": una de ${Object.keys(CATEGORIAS).join(", ")}, "legible": true/false}. No inventes datos.` }] }],
   });
+  await client.guardar();
   const txt = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
   let j = {}; try { j = JSON.parse(txt.match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch {}
   return { resultado: { importe: +j.importe > 0 ? r2(j.importe) : null, fecha: fISO.test(j.fecha || "") ? j.fecha : null, comercio: String(j.comercio || "").slice(0, 80) || null, concepto: String(j.concepto || "").slice(0, 120) || null, categoria: CATEGORIAS[j.categoria] ? j.categoria : "otros", legible: j.legible !== false } };

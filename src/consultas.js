@@ -24,14 +24,14 @@ export function temaDe(texto, herramientas = {}) {
   return "Otras consultas";
 }
 
-export async function registrarConsulta(env, user, { texto, uso, modelo, foto = false, pdf = false }) {
+export async function registrarConsulta(env, user, { texto, uso, modelo, foto = false, pdf = false, coste }) {
   if (!env.DAN_KV || !user) return;
   const f = hoy();
   if (f < desdeRegistro(env)) return;
   const k = `consultas:${f.slice(0, 7)}:${user}`;
   const l = (await env.DAN_KV.get(k, "json").catch(() => null)) || [];
   l.push({ ts: new Date().toISOString(), t: String(texto || "").replace(/\s+/g, " ").trim().slice(0, 300), tema: temaDe(texto, uso?.herramientas), m: /haiku/.test(modelo || "") ? "rápido" : "completo",
-    c: Math.round(costeUSD(uso?.tokens, uso?.busquedas_web) * 10000) / 10000, ...(foto ? { foto: 1 } : {}), ...(pdf ? { pdf: 1 } : {}) });
+    c: Math.round((typeof coste === "number" ? coste : costeUSD(uso?.tokens, uso?.busquedas_web)) * 10000) / 10000, ...(foto ? { foto: 1 } : {}), ...(pdf ? { pdf: 1 } : {}) });
   await env.DAN_KV.put(k, JSON.stringify(l.slice(-2000)), { expirationTtl: TTL });
 }
 
@@ -45,14 +45,14 @@ export async function informeConsultas(env, mes) {
     const l = (await env.DAN_KV.get(key.name, "json").catch(() => null)) || [];
     const temas = {}; for (const x of l) temas[x.tema] = (temas[x.tema] || 0) + 1;
     const coste = l.reduce((a, x) => a + (x.c || 0), 0);
-    personas.push({ user, consultas: l.length, coste_usd: Math.round(coste * 100) / 100, coste_medio_cent: l.length ? Math.round((coste / l.length) * 1000) / 10 : 0,
+    personas.push({ user, consultas: l.length, coste_usd: Math.round(coste * 1000) / 1000, coste_medio_cent: l.length ? Math.round((coste / l.length) * 1000) / 10 : 0,
       rapidas: l.filter((x) => x.m === "rápido").length, fotos: l.filter((x) => x.foto).length,
       temas: Object.entries(temas).sort((a, b) => b[1] - a[1]).map(([tema, n]) => ({ tema, n })), lista: l.slice().reverse() });
   }
   personas.sort((a, b) => b.coste_usd - a.coste_usd);
   const temas = {}; for (const p of personas) for (const t of p.temas) temas[t.tema] = (temas[t.tema] || 0) + t.n;
   return { mes, desde: desdeRegistro(env), conservacion_meses: MESES_CONSERVACION, total: personas.reduce((a, p) => a + p.consultas, 0),
-    coste_usd: Math.round(personas.reduce((a, p) => a + p.coste_usd, 0) * 100) / 100, temas: Object.entries(temas).sort((a, b) => b[1] - a[1]).map(([tema, n]) => ({ tema, n })), personas };
+    coste_usd: Math.round(personas.reduce((a, p) => a + p.coste_usd, 0) * 1000) / 1000, temas: Object.entries(temas).sort((a, b) => b[1] - a[1]).map(([tema, n]) => ({ tema, n })), personas };
 }
 
 // CSV (para adjuntar al informe mensual)

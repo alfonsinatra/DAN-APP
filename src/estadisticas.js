@@ -12,13 +12,10 @@ function sumarDias(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 
-// Precios aproximados del API (USD por millón de tokens) para estimar el coste
-const PRECIOS = {
-  sonnet: { in: 2, out: 10, cache: 0.1 },
-  haiku: { in: 0.1, out: 0.5, cache: 0.01 },
-  opus: { in: 4, out: 20, cache: 0.2 },
-};
-const BUSQUEDA_USD = 0.01;
+// Precios oficiales en src/precios.js (este cálculo es el antiguo por tokens sumados; el gasto real
+// por llamada está en src/gasto.js)
+import { precioModelo, BUSQUEDA_WEB_USD } from "./precios.js";
+const MODELO_FAMILIA = { sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", opus: "claude-opus-5-5" };
 
 // Suma profunda de números: a += b
 function sumar(a, b) {
@@ -71,10 +68,10 @@ export async function leerPeriodo(env, dias, hasta) {
 }
 
 export function costeUSD(tokens = {}, busquedas = 0) {
-  let c = busquedas * BUSQUEDA_USD;
+  let c = busquedas * BUSQUEDA_WEB_USD;
   for (const [m, t] of Object.entries(tokens)) {
-    const p = PRECIOS[m] || PRECIOS.sonnet;
-    c += ((t.entrada || 0) * p.in + (t.escritura || 0) * p.in * 1.25 + (t.escritura_1h || 0) * p.in * 2 + (t.salida || 0) * p.out + (t.cache || 0) * p.cache) / 1e6; // escribir en caché cuesta 1,25 veces la entrada; leerla, una décima parte
+    const p = precioModelo(MODELO_FAMILIA[m] || m);
+    c += ((t.entrada || 0) * p.entrada + (t.escritura || 0) * p.escritura_5m + (t.escritura_1h || 0) * p.escritura_1h + (t.salida || 0) * p.salida + (t.cache || 0) * p.lectura_cache) / 1e6;
   }
   return c;
 }
