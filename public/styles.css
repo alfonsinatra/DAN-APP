@@ -477,3 +477,19 @@ body.perfil-sin-coche #btnConduccion { display: none !important; }
 .cons-q { padding: 6px 0; border-top: 1px solid rgba(120,180,255,.1); font-size: 14px; }
 .rr-guardar-msg { margin: 8px 0 4px; font-weight: 600; }
 .campo-error { outline: 2px solid #ff5a5a; }
+
+/* Elegir empresa del parte y parte de ASSA ABLOY */
+.emp-opc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.btn.emp { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; text-align: left; font-size: 14px; color: inherit; }
+.btn.emp small { font-size: 11.5px; opacity: .7; }
+.btn.emp.assa { border-color: #3fb6e6; box-shadow: 0 0 12px rgba(63,182,230,.45); }
+.assa-chip { display: inline-block; background: #3fb6e6; color: #06223a; font-weight: 800; border-radius: 8px; padding: 2px 8px; font-size: 13px; letter-spacing: .02em; vertical-align: middle; }
+.sello-prev { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.sello-prev img { width: 90px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.tec-firma { margin-top: 8px; }
+.tec-firma .tec-nom { font-size: 13.5px; margin-bottom: 4px; }
+.tec-firma canvas, .tec-firma .firma-img { width: 100%; height: 120px; background: #fff; border-radius: 10px; touch-action: none; display: block; }
+.tec-firma .firma-img { display: flex; align-items: center; justify-content: center; }
+.tec-firma .firma-img img { max-height: 110px; max-width: 95%; }
+.tec-firma .tec-acc { display: flex; gap: 8px; margin-top: 6px; }
+.tec-firma .tec-acc .btn { flex: 1; min-height: 40px; }
