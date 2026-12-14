@@ -148,28 +148,75 @@ async function buscarPresupuestos(env, { texto = "", cliente = "", estado = "" }
   };
 }
 
-async function verPresupuesto(env, { id, tipo = "trabajo", referencia = "" }) {
-  let p;
+// Series de DOTICS en STEL: PRT presupuesto de trabajo, PDT pedido de trabajo, ABT albarán de trabajo, FAC factura
+const TIPOS = {
+  trabajo: { ruta: "/workEstimates", nombre: "presupuesto de trabajo", serie: "PRT" },
+  venta: { ruta: "/salesEstimates", nombre: "presupuesto de venta" },
+  pedido: { ruta: "/workOrders", nombre: "pedido de trabajo", serie: "PDT" },
+  albaran: { ruta: "/workDeliveryNotes", nombre: "albarán de trabajo", serie: "ABT" },
+  factura: { ruta: "/ordinaryInvoices", nombre: "factura", serie: "FAC" },
+};
+const tipoDeSerie = (ref) => Object.keys(TIPOS).find((k) => TIPOS[k].serie && norm(ref).replace(/[\s.-]/g, "").startsWith(TIPOS[k].serie.toLowerCase()));
+
+// "PRT 2896" → "PRT02896" (y también tal cual)
+function variantesRef(ref) {
+  const r = String(ref || "").toUpperCase().replace(/[\s.-]/g, "");
+  const m = r.match(/^([A-Z]+)(\d+)$/);
+  const out = new Set([r]);
+  if (m) for (const n of [5, 6, 4]) out.add(m[1] + m[2].padStart(n, "0"));
+  return [...out];
+}
+
+async function verDocumento(env, { id, tipo = "", referencia = "" }) {
   if (!id && referencia) {
-    const lista = await presupuestosRecientes(env);
-    const r = norm(referencia).replace(/\s/g, "");
-    const m = lista.find((x) => norm(x.ref).replace(/\s/g, "") === r) || lista.find((x) => norm(x.ref).endsWith(r));
-    if (!m) return { error: `No encuentro el presupuesto ${referencia} entre los recientes de STEL. Prueba a buscarlo por cliente o texto.` };
-    id = m.id; tipo = m.tipo;
+    const tipos = tipo && TIPOS[tipo] ? [tipo] : tipoDeSerie(referencia) ? [tipoDeSerie(referencia)] : ["trabajo", "venta", "pedido", "albaran", "factura"];
+    for (const t of tipos) {
+      for (const v of variantesRef(referencia)) {
+        const r = await stel(env, TIPOS[t].ruta, { params: { "full-reference": v, limit: 5 } }).catch(() => []);
+        const m = Array.isArray(r) ? r.find((x) => !x.deleted) : null;
+        if (m) { id = m.id; tipo = t; break; }
+      }
+      if (id) break;
+    }
+    if (!id) return { error: `No encuentro ${referencia} en STEL. Prueba a buscarlo por cliente o texto.` };
   }
-  if (!id) return { error: "Falta el id o la referencia del presupuesto." };
-  const crudo = await stel(env, `/${tipo === "venta" ? "salesEstimates" : "workEstimates"}/${id}`);
+  if (!id) return { error: "Falta el id o la referencia del documento." };
+  if (!TIPOS[tipo]) tipo = "trabajo";
+  const crudo = await stel(env, `${TIPOS[tipo].ruta}/${id}`);
   const obj = Array.isArray(crudo) ? crudo[0] : crudo;
-  if (!obj || typeof obj !== "object" || !obj.id) return { error: "STEL no ha devuelto ese presupuesto." };
-  p = presCompacto(obj, tipo);
+  if (!obj || typeof obj !== "object" || !obj.id) return { error: "STEL no ha devuelto ese documento." };
+  const p = presCompacto(obj, tipo);
   const [cli, est] = await Promise.all([clientes(env).catch(() => []), estados(env)]);
   const c = cli.find((x) => x.id === p.cliente_id);
   return {
-    referencia: p.ref, tipo: p.tipo === "venta" ? "presupuesto de venta" : "presupuesto de trabajo", titulo: p.titulo, fecha: fecha(p.fecha),
+    referencia: p.ref, tipo: TIPOS[tipo].nombre, titulo: p.titulo, fecha: fecha(p.fecha),
     cliente: c ? { nombre: nombreCliente(c), cif: c.cif, telefono: c.tel, email: c.email } : { id: p.cliente_id },
     estado: est[p.estado_id] || "", base: eur(p.base), total_con_iva: eur(p.total),
+    ...(tipo === "factura" ? { cobrado: eur(obj["paid-total-amount"] || 0), pendiente: eur(Math.round(((obj["total-amount"] || 0) - (obj["paid-total-amount"] || 0)) * 100) / 100) } : {}),
     lineas: p.lineas.map((l) => (l.s !== undefined ? { capitulo: l.s } : { ref: l.r, concepto: l.n, descripcion: l.d, uds: l.u, precio: eur(l.p), dto: l.dto ? l.dto + " %" : "", importe: eur(l.t) })),
   };
+}
+
+// Pedidos (PDT), albaranes (ABT) y facturas (FAC): por cliente (todo su historial) o entre los 500 más recientes
+async function buscarDocumentos(env, { tipo = "", texto = "", cliente = "" }) {
+  if (!["pedido", "albaran", "factura"].includes(tipo)) return { error: "Tipo de documento: pedido, albaran o factura (para presupuestos usa buscar_presupuestos)." };
+  const T = TIPOS[tipo];
+  const [cli, est] = await Promise.all([clientes(env).catch(() => []), estados(env)]);
+  const delCliente = cliente ? cli.filter((c) => !c.potencial && coincide(cliente, c.nombre, c.razon, c.cif)) : [];
+  if (cliente && !delCliente.length) return { error: `No encuentro el cliente «${cliente}» en STEL.` };
+  const directo = delCliente.length > 0 && delCliente.length <= 4;
+  let lista = [];
+  if (directo) for (const c of delCliente) lista.push(...(await todos(env, T.ruta, { "account-id": c.id, sort: "date:desc" }, 2)).filter((x) => !x.deleted).map((x) => presCompacto(x, tipo)));
+  else lista = await cache(env, "stel:docs:" + tipo, TTL_PRES, async () => (await todos(env, T.ruta, { sort: "date:desc" }, 1)).filter((x) => !x.deleted).map((x) => presCompacto(x, tipo)));
+  const porId = new Map(cli.filter((c) => !c.potencial).map((c) => [c.id, c]));
+  const nom = (id) => nombreCliente(porId.get(id));
+  const res = lista.filter((p) => (!cliente || directo || coincide(cliente, nom(p.cliente_id))) && coincide(texto, p.ref, p.titulo, nom(p.cliente_id), ...p.lineas.map((l) => l.s || `${l.n} ${l.d} ${l.r}`)))
+    .sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  return { resultado: {
+    tipo: T.nombre, encontrados: res.length,
+    nota: (directo ? `Todos los documentos (${T.nombre}) de ${delCliente.map(nombreCliente).join(", ")}.` : `Entre los ${lista.length} más recientes.`) + (res.length > 15 ? " Muestro los 15 más recientes." : ""),
+    documentos: res.slice(0, 15).map((p) => ({ id: p.id, tipo, referencia: p.ref, titulo: p.titulo, fecha: fecha(p.fecha), cliente: nom(p.cliente_id), estado: est[p.estado_id] || "", base: eur(p.base), total_con_iva: eur(p.total) })),
+  } };
 }
 
 async function buscarClientes(env, { texto = "" }) {
@@ -231,7 +278,9 @@ export const TOOL_STELORDER = {
   description:
     "Consulta STEL Order, el programa de gestión de DOTICS (solo DOTICS; NANS todavía no está conectado). " +
     "buscar_presupuestos: busca presupuestos por cliente, título, referencia o palabras de las partidas (ej. texto 'Zamudio', cliente 'Assa Abloy'). " +
-    "ver_presupuesto: detalle con todas las líneas (con el id y tipo que devuelve la búsqueda, o con la referencia, ej. PRT02896). " +
+    "Series de DOTICS: PRT = presupuesto de trabajo, PDT = pedido de trabajo, ABT = albarán de trabajo, FAC = factura. " +
+    "ver_documento: detalle con todas las líneas de cualquier documento (con el id y tipo que devuelve una búsqueda, o con la referencia, ej. PRT02896, PDT00123, ABT00456, FAC00789). " +
+    "buscar_documentos: pedidos (PDT), albaranes (ABT) o facturas (FAC) por cliente o texto (tipo = pedido, albaran o factura). " +
     "buscar_clientes: datos de un cliente (nombre, CIF, teléfono, correo). " +
     "facturas_pendientes: facturas sin cobrar de un cliente (cliente = nombre o CIF). " +
     "catalogo: precio de venta y stock de un producto o servicio del catálogo (texto = marca, modelo o referencia, ej. 'FAAC 391'). " +
@@ -239,13 +288,13 @@ export const TOOL_STELORDER = {
   input_schema: {
     type: "object",
     properties: {
-      accion: { type: "string", enum: ["buscar_presupuestos", "ver_presupuesto", "buscar_clientes", "facturas_pendientes", "catalogo"] },
+      accion: { type: "string", enum: ["buscar_presupuestos", "ver_documento", "buscar_documentos", "buscar_clientes", "facturas_pendientes", "catalogo"] },
       texto: { type: "string", description: "Palabras a buscar (título, referencia, partidas; o nombre/CIF/teléfono del cliente en buscar_clientes)." },
-      cliente: { type: "string", description: "buscar_presupuestos y facturas_pendientes: nombre (o parte) o CIF del cliente." },
+      cliente: { type: "string", description: "buscar_presupuestos, buscar_documentos y facturas_pendientes: nombre (o parte) o CIF del cliente." },
       estado: { type: "string", description: "buscar_presupuestos: estado en STEL (ej. Pendiente, Aceptado). Opcional." },
-      id: { type: "integer", description: "ver_presupuesto: id devuelto por la búsqueda." },
-      tipo: { type: "string", enum: ["trabajo", "venta"], description: "ver_presupuesto: tipo devuelto por la búsqueda." },
-      referencia: { type: "string", description: "ver_presupuesto: referencia del presupuesto si no hay id." },
+      id: { type: "integer", description: "ver_documento: id devuelto por la búsqueda." },
+      tipo: { type: "string", enum: ["trabajo", "venta", "pedido", "albaran", "factura"], description: "ver_documento: tipo devuelto por la búsqueda. buscar_documentos: pedido, albaran o factura." },
+      referencia: { type: "string", description: "ver_documento: referencia (PRT/PDT/ABT/FAC + número) si no hay id." },
     },
     required: ["accion"],
   },
@@ -255,7 +304,8 @@ export async function stelorderTool(env, input = {}, { admin = false } = {}) {
   if (!stelConfigurado(env)) return { error: "STEL Order no está conectado: falta el secreto STEL_APIKEY_DOTICS en Cloudflare." };
   try {
     if (input.accion === "buscar_presupuestos") return { resultado: await buscarPresupuestos(env, input) };
-    if (input.accion === "ver_presupuesto") { const r = await verPresupuesto(env, input); return r.error ? r : { resultado: r }; }
+    if (input.accion === "ver_presupuesto" || input.accion === "ver_documento") { const r = await verDocumento(env, input); return r.error ? r : { resultado: r }; }
+    if (input.accion === "buscar_documentos") return await buscarDocumentos(env, input);
     if (input.accion === "buscar_clientes") return { resultado: await buscarClientes(env, input) };
     if (input.accion === "facturas_pendientes") return await facturasPendientes(env, input);
     if (input.accion === "catalogo") return await buscarCatalogo(env, input, { admin });
