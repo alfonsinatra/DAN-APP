@@ -2849,7 +2849,7 @@ function elegirEmpresaParte(emp) {
   speak(txt);
 }
 
-let parteSello = null, firmasTec = [];
+let parteSello = null;
 function openParte(p) {
   releaseMic();
   parteActual = p;
@@ -2871,8 +2871,7 @@ function openParte(p) {
       `${(p.materiales || []).length ? "Material: " + p.materiales.map((m) => `${e(m.cantidad)} x ${e(m.descripcion)}${m.origen ? " (" + e(m.origen) + ")" : ""}`).join(", ") + "<br>" : ""}` +
       `Técnicos: ${e(p.tecnicos.join(", "))} · ${e(String(p.horas_por_tecnico))} h${p.tecnicos.length > 1 ? " cada uno" : ""}${p.desplazamiento ? " · Desplazamiento " + e(p.desplazamiento) : ""}` +
       `${p.observaciones ? "<br>Obs.: " + e(p.observaciones) : ""}`;
-    prepararFirmasTecnicos(p.tecnicos.slice(0, 2));
-  } else { firmasTec = []; $("assaTecnicos").innerHTML = ""; }
+  }
   if (!assa) $("parteResumen").innerHTML =
     `<b>${escapeHtml(p.cliente)}</b> · ${escapeHtml(p.direccion_servicio)}, ${escapeHtml(p.localidad)}<br>` +
     `${escapeHtml(p.equipo)} · ${escapeHtml(p.tipo_servicio)} · <b>${escapeHtml(p.estado)}</b><br>` +
@@ -2947,60 +2946,8 @@ firmaCanvas.addEventListener("pointerup", endDraw);
 firmaCanvas.addEventListener("pointercancel", endDraw);
 $("btnFirmaBorrar").onclick = clearFirma;
 
-function updateEnviar() {
-  const tecOk = parteActual?.plantilla !== "ASSA ABLOY" || (firmasTec.length > 0 && firmasTec.every((f) => f.guardada || f.hecha));
-  $("btnParteEnviar").disabled = !(parteFotos.length >= 2 && firmaHecha && telWhatsApp($("firmaMovil").value) && tecOk);
-}
+function updateEnviar() { $("btnParteEnviar").disabled = !(parteFotos.length >= 2 && firmaHecha && telWhatsApp($("firmaMovil").value)); }
 
-// ---- Firma de los técnicos (parte de ASSA ABLOY): se dibuja una vez y DAN la guarda ----
-function lienzoFirma(canvas, onDraw) {
-  const r = canvas.getBoundingClientRect(), k = window.devicePixelRatio || 1;
-  canvas.width = Math.round(r.width * k); canvas.height = Math.round(r.height * k);
-  const ctx = canvas.getContext("2d");
-  ctx.scale(k, k); ctx.lineWidth = 2.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#0b1f4d";
-  let dib = false, ult = null;
-  const ps = (ev) => { const b = canvas.getBoundingClientRect(); return { x: ev.clientX - b.left, y: ev.clientY - b.top }; };
-  canvas.addEventListener("pointerdown", (ev) => { dib = true; ult = ps(ev); canvas.setPointerCapture(ev.pointerId); ev.preventDefault(); });
-  canvas.addEventListener("pointermove", (ev) => {
-    if (!dib) return; const q = ps(ev);
-    ctx.beginPath(); ctx.moveTo(ult.x, ult.y); ctx.lineTo(q.x, q.y); ctx.stroke(); ult = q; onDraw(); ev.preventDefault();
-  });
-  canvas.addEventListener("pointerup", () => (dib = false));
-  canvas.addEventListener("pointercancel", () => (dib = false));
-  return {
-    borrar() { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.restore(); },
-    png() { const o = document.createElement("canvas"), kk = Math.min(1, 600 / canvas.width); o.width = Math.round(canvas.width * kk); o.height = Math.round(canvas.height * kk); o.getContext("2d").drawImage(canvas, 0, 0, o.width, o.height); return o.toDataURL("image/png").split(",")[1]; },
-  };
-}
-async function prepararFirmasTecnicos(nombres) {
-  const box = $("assaTecnicos");
-  firmasTec = nombres.map((n) => ({ nombre: n, guardada: false, hecha: false, lienzo: null }));
-  box.innerHTML = nombres.map((n, i) => `<div class="tec-firma" data-i="${i}"><div class="tec-nom">Técnico ${i + 1}: <b>${escapeHtml(n)}</b> <span class="muted">· buscando su firma…</span></div></div>`).join("");
-  updateEnviar();
-  await Promise.all(firmasTec.map(async (f, i) => {
-    let png = null;
-    try { png = (await api("/api/firma-tecnico", { nombre: f.nombre })).png; } catch { /* sin conexión: se dibuja */ }
-    pintarFirmaTec(i, png);
-  }));
-}
-function pintarFirmaTec(i, png) {
-  const f = firmasTec[i]; if (!f) return;
-  const div = $("assaTecnicos").querySelector(`[data-i="${i}"]`);
-  const e = escapeHtml;
-  f.guardada = !!png; f.hecha = false; f.lienzo = null;
-  if (png) {
-    div.innerHTML = `<div class="tec-nom">Técnico ${i + 1}: <b>${e(f.nombre)}</b> <span class="muted">· firma guardada</span></div>
-      <div class="firma-img"><img alt="Firma" src="data:image/png;base64,${png}"></div>
-      <div class="tec-acc"><button class="btn" type="button">✏️ Firmar de nuevo</button></div>`;
-    div.querySelector("button").onclick = () => pintarFirmaTec(i, null);
-  } else {
-    div.innerHTML = `<div class="tec-nom">Técnico ${i + 1}: <b>${e(f.nombre)}</b> <span class="muted">· firma aquí (se guarda para los próximos partes)</span></div>
-      <canvas></canvas><div class="tec-acc"><button class="btn" type="button">Borrar</button></div>`;
-    f.lienzo = lienzoFirma(div.querySelector("canvas"), () => { if (!f.hecha) { f.hecha = true; updateEnviar(); } });
-    div.querySelector("button").onclick = () => { f.lienzo.borrar(); f.hecha = false; updateEnviar(); };
-  }
-  updateEnviar();
-}
 $("btnSello").onclick = () => { releaseMic(); $("selloInput").click(); };
 $("selloInput").onchange = async (ev) => {
   const file = ev.target.files?.[0]; ev.target.value = "";
@@ -3040,7 +2987,6 @@ $("btnParteEnviar").onclick = async () => {
     firma: { png: firmaPNG(), nombre: $("firmaNombre").value.trim() },
   };
   if (parteActual.plantilla === "ASSA ABLOY") {
-    body.firmas_tecnicos = Object.fromEntries(firmasTec.filter((f) => f.hecha && f.lienzo).map((f) => [f.nombre, f.lienzo.png()]));
     if (parteSello) body.sello = parteSello.data;
   }
   try {
