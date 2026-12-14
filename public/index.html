@@ -269,12 +269,12 @@
   <div id="dropHint" class="drop-hint hidden">Suelta aquí la foto o el PDF para DAN</div>
   <div id="partePanel" class="overlay sheet hidden">
     <div class="sheet-box">
-      <h2>📋 Parte de trabajo</h2>
+      <h2 id="parteTitulo">📋 Parte de trabajo</h2>
       <div id="parteResumen" class="parte-resumen"></div>
-      <h3>1. Fotos <span id="fotoCount" class="muted">(0 de mínimo 2)</span></h3>
+      <h3><span id="fotoTit">1. Fotos</span> <span id="fotoCount" class="muted">(0 de mínimo 2)</span></h3>
       <div id="parteFotos" class="parte-fotos"></div>
       <button id="btnParteFoto" class="btn action wide"><span class="ico">📷</span><span>Hacer foto o elegir de la galería</span></button>
-      <h3>2. Firma del cliente</h3>
+<h3 id="firmaTit">2. Firma del cliente</h3>
       <canvas id="firma" class="firma"></canvas>
       <div class="firma-row">
         <input id="firmaNombre" type="text" placeholder="Nombre de quien firma">
@@ -282,6 +282,13 @@
       </div>
       <div class="firma-row">
         <input id="firmaMovil" type="tel" inputmode="tel" placeholder="📱 Móvil del cliente (para la encuesta)" autocomplete="off">
+      </div>
+      <div id="assaExtra" class="hidden">
+        <button id="btnSello" class="btn wide" type="button">📷 Foto del sello del cliente (opcional)</button>
+        <div id="selloPrev" class="sello-prev hidden"></div>
+        <input id="selloInput" type="file" accept="image/*" capture="environment" hidden>
+        <h3>3. Firma de los técnicos</h3>
+        <div id="assaTecnicos"></div>
       </div>
       <p id="parteError" class="error"></p>
       <div class="sheet-actions">
