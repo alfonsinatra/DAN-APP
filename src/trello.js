@@ -183,12 +183,16 @@ export function datosParteDesdeAveria(a) {
   if (!a) return null;
   const todo = `${a.titulo || ""} ${a.cliente || ""}`;
   const assa = /ASSA\s*ABLOY/i.test(todo);
+  const nans = !assa && /\bNANS\b/i.test(todo);
+  const dotics = !assa && !nans && /DOTICS/i.test(todo);
   const eq = String(a.equipo || "");
   const ref = (eq.match(/(?:^|[\s\-–])(\d[\d.\/-]{4,}\d)\s*$/) || [])[1] || "";
   const textoNum = `${a.otra || ""} ${a.descripcion || ""}`;
   const num = (textoNum.match(/(?:orden|aviso|n[ºo°.]*\s*(?:de\s*)?parte|pedido)[^0-9]{0,45}(\d{6,})/i) || [])[1] || "";
   return {
-    plantilla: assa ? "ASSA ABLOY" : "propia",
+    // ASSA ABLOY → su parte; DOTICS o NANS → el propio; si la tarjeta no lo deja claro, vacío (DAN pregunta)
+    plantilla: assa ? "ASSA ABLOY" : nans || dotics ? "propia" : "",
+    empresa: nans ? "NANS" : "DOTICS",
     ref_equipo: ref,
     equipo: ref ? eq.replace(ref, "").replace(/[\s\-–]+$/, "").trim() : eq,
     numero_referencia: num,
