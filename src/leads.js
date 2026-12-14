@@ -5,7 +5,7 @@
 //   - instalación / otro   -> lead comercial + aviso a la oficina (LEADS_AVISAR, por defecto los ADMINS)
 // Nunca se escribe al cliente solo: DAN prepara el WhatsApp (wa.me) y lo manda una persona.
 // KV: reg:lead:AAAA-MM (lista del mes), leads:vistos (ids de correo ya leídos).
-import Anthropic from "@anthropic-ai/sdk";
+import { clienteIA } from "./gasto.js";
 import { crearAveria, trelloConfigurado } from "./trello.js";
 import { enviarPush } from "./push.js";
 import { telWhatsApp } from "./encuesta.js";
@@ -45,7 +45,7 @@ async function clasificar(env, l) {
   const base = { tipo: clasificarPalabras(l.texto), resumen: l.texto.slice(0, 120), direccion: "", urgente: false };
   if (!env.ANTHROPIC_API_KEY) return base;
   try {
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const client = clienteIA(env, { usuario: "sistema", origen: "carolina" });
     const r = await client.messages.create({
       model: env.MODEL_FAST || "claude-haiku-5-5",
       max_tokens: 1000,
@@ -55,6 +55,7 @@ async function clasificar(env, l) {
         "averia = algo que ya tiene y falla o hay que reparar. instalacion = quiere poner, cambiar o motorizar algo nuevo, o pide presupuesto. otro = resto. urgente solo si no puede sacar/entrar el coche o hay riesgo.",
       messages: [{ role: "user", content: `Cliente: ${l.nombre}\nLo que pide: ${l.texto}` }],
     });
+    await client.guardar();
     const txt = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     const j = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1));
     return { tipo: ["averia", "instalacion", "otro"].includes(j.tipo) ? j.tipo : base.tipo, resumen: String(j.resumen || base.resumen).slice(0, 140), direccion: String(j.direccion || "").slice(0, 160), urgente: !!j.urgente };

@@ -557,11 +557,15 @@ async function cargarStats(dias) {
     const maxD = Math.max(1, ...r.por_dia.map((d) => d.consultas));
     body.innerHTML =
       `<div class="stats-grid">${tarjeta(r.consultas, "consultas")}${tarjeta(r.usuarios_activos, "usuarios activos")}${tarjeta(r.dictados, "dictados por voz")}${tarjeta(r.fotos + r.pdfs, "fotos y PDF")}` +
-      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}${r.coste_por_consulta_cent != null ? tarjeta(String(r.coste_por_consulta_cent).replace(".", ",") + " ¢", "coste por consulta") + tarjeta((r.pct_rapidas || 0) + " %", "consultas en modo barato") + tarjeta((r.pct_cache || 0) + " %", "texto leído de la caché") : ""}${r.ia_facturado ? tarjeta(Object.entries(r.ia_facturado.mes_total).map(([m, v]) => v.toLocaleString("es-ES", { minimumFractionDigits: 2 }) + (m === "EUR" ? " €" : " $")).join(" + ") || "0", "facturado por Anthropic este mes") + tarjeta(Object.entries(r.ia_facturado.anio_total).map(([m, v]) => v.toLocaleString("es-ES", { minimumFractionDigits: 2 }) + (m === "EUR" ? " €" : " $")).join(" + ") || "0", "facturado en el año") : ""}</div>` +
+      `${tarjeta(r.presupuestos.DOTICS.n + r.presupuestos.NANS.n, "presupuestos")}${tarjeta(r.partes.DOTICS + r.partes.NANS, "partes")}${tarjeta(r.subcontratas.n, "subcontratas")}${r.gasto_real ? tarjeta(usd(r.gasto_real.hoy.usd), "gasto IA real hoy") + tarjeta(usd(r.gasto_real.semana.usd), "gasto IA esta semana") + tarjeta(usd(r.gasto_real.mes.usd), "gasto IA este mes") + tarjeta((r.gasto_real.mes.modelos.haiku || 0) + " / " + (r.gasto_real.mes.modelos.sonnet || 0), "llamadas Haiku / Sonnet (mes)") : tarjeta(r.coste_api_usd + " $", "coste IA aprox.")}${r.coste_por_consulta_cent != null ? tarjeta(String(r.coste_por_consulta_cent).replace(".", ",") + " ¢", "coste por consulta") + tarjeta((r.pct_rapidas || 0) + " %", "consultas en modo barato") + tarjeta((r.pct_cache || 0) + " %", "texto leído de la caché") : ""}${r.ia_facturado ? tarjeta(Object.entries(r.ia_facturado.mes_total).map(([m, v]) => v.toLocaleString("es-ES", { minimumFractionDigits: 2 }) + (m === "EUR" ? " €" : " $")).join(" + ") || "0", "facturado por Anthropic este mes") + tarjeta(Object.entries(r.ia_facturado.anio_total).map(([m, v]) => v.toLocaleString("es-ES", { minimumFractionDigits: 2 }) + (m === "EUR" ? " €" : " $")).join(" + ") || "0", "facturado en el año") : ""}</div>` +
       `<h4>Presupuestos</h4><div class="stat-line">DOTICS: <b>${r.presupuestos.DOTICS.n}</b> · ${e(r.presupuestos.DOTICS.importe)}</div>` +
       `<div class="stat-line">NANS: <b>${r.presupuestos.NANS.n}</b> · ${e(r.presupuestos.NANS.importe)}</div>` +
       (r.subcontratas.n ? `<div class="stat-line">Subcontratas: coste ${e(r.subcontratas.coste)} → venta ${e(r.subcontratas.venta)} (<b>+${e(r.subcontratas.margen)}</b>)</div>` : "") +
       `<div class="stat-line">Partes: DOTICS <b>${r.partes.DOTICS}</b> · NANS <b>${r.partes.NANS}</b></div>` +
+      (r.gasto_real ? `<h4>Gasto real de IA este mes</h4>` +
+        (Object.entries(r.gasto_real.mes.usuarios).sort((a, b) => b[1].usd - a[1].usd).map(([n, x]) => `<div class="stat-line">${e(n)}: <b>${usd(x.usd)}</b> · ${x.peticiones} peticiones</div>`).join("") || `<div class="stat-line">Aún no hay datos.</div>`) +
+        `<div class="stat-line">Por tipo: ${Object.entries(r.gasto_real.mes.origenes).map(([o, x]) => `${e(o)} ${usd(x.usd)}`).join(" · ") || "-"}</div>` +
+        `<div class="stat-line">Aviso por correo si un día pasa de ${usd(r.gasto_real.aviso_usd)}.</div>` : "") +
       `<h4>Uso por persona</h4>` + (r.usuarios.length ? r.usuarios.map((u) =>
         `<div class="bar-row"><span class="bar-name">${e(u.nombre)}</span><span class="bar"><i style="width:${((u.consultas + u.dictados) / maxU) * 100}%"></i></span><span class="bar-val">${u.consultas}</span></div>`).join("") : `<div class="stat-line">Sin uso todavía.</div>`) +
       (dias > 1 ? `<h4>Consultas por día</h4><div class="mini-chart">${r.por_dia.map((d) => `<i title="${e(d.fecha)}: ${d.consultas}" style="height:${(d.consultas / maxD) * 100}%"></i>`).join("")}</div>` : "") +
@@ -2382,6 +2386,7 @@ function mostrarRecordatorios(lista, empty) {
   empty.after(box);
 }
 
+const usd = (n) => (Number(n) || 0).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
 function renderHistory() {
   log.innerHTML = "";
   document.body.classList.toggle("reading", history.length > 0 && history.at(-1).role === "assistant");
@@ -2393,7 +2398,8 @@ function renderHistory() {
   for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null, presupuestos: m.presupuestos });
 }
 
-async function send(text) {
+let modoDificil = false;
+async function send(text, opts = {}) {
   text = (text || "").trim();
   if (busy) return;
   if (!text && !pendingPhoto) return;
@@ -2417,11 +2423,20 @@ async function send(text) {
   try {
     const payload = { messages: history.map(({ role, content, file }) => (file ? { role, content, file } : { role, content })) };
     if (photo && !esPdf) payload.image = { media_type: photo.media_type, data: photo.data };
+    if (opts.dificil || modoDificil) payload.dificil = true;
+    modoDificil = false; $("btnDificil")?.classList.remove("on");
     const data = await api("/api/chat", payload);
     const prs = data.presupuestos || [];
     history.push({ role: "assistant", content: data.text, sources: data.sources || [], presupuestos: prs.map(({ pdf, ...r }) => r) });
     store.history = history;
     const divR = addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
+    // Contestó el modelo rápido: botón para repetir la pregunta como «consulta difícil» (modelo potente)
+    if (/haiku/.test(data.model || "") && !payload.dificil && (text || photo) && !data.parte && !(data.presupuestos || []).length) {
+      const b = document.createElement("button"); b.className = "btn fich-mini dificil-otra"; b.textContent = "🧠 Consulta difícil";
+      b.title = "Repetir la pregunta con el modelo más potente (cuesta más)";
+      b.onclick = () => { b.remove(); if (photo && !esPdf) pendingPhoto = photo; send(text, { dificil: true }); };
+      divR.insertBefore(b, divR.querySelector(".replay"));
+    }
     for (const ac of data.acciones || []) {
       if (ac.tipo === "borrador_correo") divR.insertBefore(tarjetaBorrador(ac.borrador), divR.querySelector(".replay"));
       if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
@@ -2549,7 +2564,7 @@ async function usePhoto(file) {
   if (file.type === "application/pdf") return parteAbierto ? undefined : usePdf(file);
   if (parteAbierto) return addParteFoto(file);
   try {
-    pendingPhoto = await resizeImage(file, 1568, 0.85);
+    pendingPhoto = await resizeImage(file, 1024, 0.7); // ahorro: 1024 px y JPEG 70 % antes de mandarla a la IA
     $("photoPreview").src = pendingPhoto.url;
     $("photoPreview").classList.remove("hidden");
     $("pdfName").classList.add("hidden");
@@ -3220,3 +3235,6 @@ $("condHablar").onclick = () => {
 $("condAverias").onclick = () => send("¿Qué averías hay pendientes?");
 $("condAgenda").onclick = () => send("¿Qué tengo hoy?");
 window.DAN_OK = true; document.getElementById("danArranque")?.remove();
+
+// 🧠 Consulta difícil: la próxima pregunta la contesta el modelo potente (Sonnet)
+$("btnDificil").onclick = () => { modoDificil = !modoDificil; $("btnDificil").classList.toggle("on", modoDificil); if (modoDificil) textInput.focus(); };

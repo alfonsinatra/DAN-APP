@@ -14,7 +14,8 @@ import { esAdmin } from "./recordatorios.js";
 import { TOOL_EMPRESA, datosEmpresa, registrarPresupuesto, registrarParte, avisosAdmin, equipo, embudo, cambiarEstado, resumenSemanal, margenObras, informeMensualCEO, cronInformeMensual } from "./ceo.js";
 import { registrarConsulta, informeConsultas } from "./consultas.js";
 import { cronFacturasIA, procesarFacturasIA, facturadoIA } from "./factura-ia.js";
-import { esSencilla, SOLO_SONNET, INSTRUCCION_HAIKU, ESCALAR, conCache, recortar } from "./enrutar.js";
+import { elegirModelo, SOLO_SONNET, SOLO_LECTURA, INSTRUCCION_HAIKU, ESCALAR, conCache, recortar, recortarHistorial } from "./enrutar.js";
+import { clienteIA, resumenGasto, cronGastoDiario, correoGastoDiario } from "./gasto.js";
 import { TOOL_HISTORIAL, historialTool, averiaRepetida, fichaDesdeParte } from "./servicio.js";
 import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from "./encuesta.js";
 import { TOOL_MANUAL, manualesTool } from "./manuales.js";
@@ -63,6 +64,7 @@ export default {
       ctx.waitUntil(cronInformeMensual(env).catch((e) => console.error("Informe mensual", e?.message)));
       // Recibos de Anthropic (los reenvía el Gmail de Alfonso a su correo de Microsoft) -> a Sandra y a estadísticas, cada hora
       ctx.waitUntil(cronFacturasIA(env).catch((e) => console.error("Facturas IA", e?.message)));
+      ctx.waitUntil(cronGastoDiario(env).catch((e) => console.error("Gasto diario", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));
@@ -128,6 +130,8 @@ export default {
         if (url.pathname === "/api/ceo/consultas") return json(await informeConsultas(env, b.mes));
         if (url.pathname === "/api/ceo/facturas-ia") return json(await procesarFacturasIA(env, { horas: 24 * 45 }));
         if (url.pathname === "/api/ceo/informe-mensual") return json(await informeMensualCEO(env, { mes: b.mes, forzar: true }));
+        if (url.pathname === "/api/ceo/gasto-diario") return json(await correoGastoDiario(env, b.dia));
+        if (url.pathname === "/api/ceo/gasto") return json(await resumenGasto(env, b.hasta));
         if (url.pathname === "/api/ceo/reclamado") return json(await marcarReclamado(env, b.numero));
         if (url.pathname === "/api/ceo/encuestas") return json(await resumenEncuestas(env, 6));
         if (url.pathname === "/api/ceo/copia") return json(await copiaSeguridad(env));
@@ -138,7 +142,7 @@ export default {
         if (!env.DAN_KV) return json({ error: "Estadísticas no disponibles (falta KV)" }, 501);
         const b = await request.json().catch(() => ({}));
         const dias = Math.min(90, Math.max(1, parseInt(b.dias, 10) || 1));
-        return json(url.pathname === "/api/stats" ? { ...(await resumen(env, dias)), ia_facturado: await facturadoIA(env).catch(() => null) } : await enviarResumen(env, dias, user));
+        return json(url.pathname === "/api/stats" ? { ...(await resumen(env, dias)), ia_facturado: await facturadoIA(env).catch(() => null), gasto_real: await resumenGasto(env).catch(() => null) } : await enviarResumen(env, dias, user));
       }
       if (url.pathname === "/api/agenda") {
         const admin = esAdmin(env, user);
@@ -465,6 +469,9 @@ async function chat(request, env, user, ctx) {
     } else history.push({ role, content: text });
   }
   while (history.length && history[0].role !== "user") history.shift();
+  // Ahorro: solo los últimos 4 mensajes enteros; lo anterior, resumido (ver enrutar.js)
+  const hist = recortarHistorial(history, Number(env.HISTORIAL_MENSAJES || 4));
+  history.length = 0; history.push(...hist);
   const last = history[history.length - 1];
   if (!last || last.role !== "user") return json({ error: "El último mensaje debe ser del técnico" }, 400);
 
@@ -480,7 +487,9 @@ async function chat(request, env, user, ctx) {
 
   const activa = await averiaActiva(env, user).catch(() => null);
   const simple = !img && history.length === 1 && typeof last.content === "string" && SIMPLE.test(last.content);
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  // Modelo: Haiku por defecto; Sonnet para presupuestos, PDF, «consulta difícil» o si Haiku no puede
+  const ruta = simple ? { modelo: "haiku", motivo: "saludo" } : elegirModelo(history, { pdf: hayPdf, dificil: !!body.dificil, partesSonnet: env.PARTES_SONNET === "1" });
+  const client = clienteIA(env, { usuario: user, origen: "chat", ruta: ruta.motivo });
   const idiomaU = await idiomaDe(env, user);
   // System en dos partes: la fija (se guarda en caché y abarata cada consulta) y la del momento.
   // La hora va sin minutos para que la caché dure toda la hora.
@@ -493,8 +502,10 @@ async function chat(request, env, user, ctx) {
       `Si pide hacer el parte: si en esos datos la plantilla viene vacía, pregunta primero si el parte es de ASSA ABLOY, DOTICS o NANS (una sola pregunta corta); si viene, NO preguntes la empresa y usa esa plantilla. Rellena con estos datos (cliente, dirección, teléfono, equipo, ref. equipo, n.º de aviso, avería) sin volver a preguntarlos; pregunta solo lo que falte (en ASSA ABLOY: qué se ha hecho, estado del producto, elevador, técnicos, horas y desplazamiento). ` +
       `Si la tarjeta es de ASSA ABLOY, en el parte el cliente es el sitio donde está la puerta (p. ej. de «OBRAMAT LEGANES»: cliente OBRAMAT, localidad Leganés), no ASSA ABLOY; la dirección exacta pregúntala solo si no se deduce.` : "") + instruccionIdioma(idiomaU);
   const system = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: dinamico }];
+  // Mismas herramientas para todos (así la caché es la misma para todo el equipo); los permisos los comprueba
+  // el código de cada herramienta. Solo cambian si algo no está configurado en Cloudflare.
   const tools = [
-    { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
+    { type: "web_search_20260318", name: "web_search", max_uses: Number(env.BUSQUEDAS_MAX || 2), user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
     TOOL_PRESUPUESTO,
     TOOL_PARTE,
     TOOL_SUBCONTRATA,
@@ -503,25 +514,35 @@ async function chat(request, env, user, ctx) {
     TOOL_LOCALIZAR,
     TOOL_HISTORIAL,
     TOOL_MANUAL,
-    ...(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user)) ? [TOOL_FICHAJE] : []),
-    ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_RRHH] : []),
-    ...(env.DAN_KV && gestionaFichajes(env, user) ? [TOOL_CAE] : []),
-    ...(env.DAN_KV && (esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) ? [TOOL_GASTOS] : []),
-    ...(env.DAN_KV && puedeSpotify(env, user) && spotifyConfigurado(env) ? [TOOL_MUSICA] : []),
-    ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
+    ...(env.DAN_KV ? [TOOL_FICHAJE, TOOL_RRHH, TOOL_CAE, TOOL_GASTOS, TOOL_PERSONAL] : []),
+    ...(env.DAN_KV && spotifyConfigurado(env) ? [TOOL_MUSICA] : []),
     ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
     ...(stelConfigurado(env) ? [TOOL_STELORDER] : []),
-    ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
-    ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
-    ...(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length ? [TOOL_CORREO] : []),
+    TOOL_ESTADISTICAS, TOOL_EMPRESA,
+    TOOL_CAROLINA,
+    ...(correoConfigurado(env) ? [TOOL_CORREO] : []),
   ];
-  // Consultas sencillas (fichar, vacaciones, agenda, averías, música...) con Haiku, que cuesta unas 20 veces menos
-  const rapida = !simple && esSencilla(history, { img: !!img, pdf: hayPdf });
+  // Qué herramientas NO puede usar esta persona (va en la parte del momento, sin romper la caché)
+  const noPuede = [
+    !(env.DAN_KV && (ficha(env, user) || gestionaFichajes(env, user))) && "fichaje",
+    !(esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) && "vacaciones",
+    !gestionaFichajes(env, user) && "documentacion",
+    !(esEmpleadoRRHH(env, user) || gestionaFichajes(env, user)) && "gastos",
+    !(puedeSpotify(env, user) && spotifyConfigurado(env)) && "musica",
+    !gestionaPersonal(env, user) && "personal",
+    !esAdmin(env, user) && "estadisticas", !esAdmin(env, user) && "datos_empresa",
+    !esEquipoCarolina(env, user) && "carolina",
+    !(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length) && "correo",
+  ].filter(Boolean);
+  if (noPuede.length) system[1].text += `\n\n${user} NO puede usar estas herramientas (no las llames; si las pide, dile que no las tiene): ${noPuede.join(", ")}.`;
+  const rapida = ruta.modelo === "haiku" && !simple;
+  // max_tokens: 800 normal; 2000 presupuestos y consultas difíciles; con PDF (subcontrata) más, porque
+  // DAN tiene que copiar todas las partidas. Si se corta a medias, se repite una vez con más margen.
   const paramsSonnet = () => ({
       model: env.MODEL_MAIN || "claude-sonnet-5-5",
-      max_tokens: hayPdf ? 16000 : 8000,
+      max_tokens: hayPdf ? 16000 : 2000,
       system,
-      output_config: { effort: img || hayPdf ? "medium" : "low" },
+      output_config: { effort: img || hayPdf || ruta.motivo === "dificil" ? "medium" : "low" },
       tools,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -531,7 +552,7 @@ async function chat(request, env, user, ctx) {
   if (simple) {
     params = {
       model: env.MODEL_FAST || "claude-haiku-5-5",
-      max_tokens: 1000,
+      max_tokens: 400,
       system,
       output_config: { effort: "low" },
       messages: history,
@@ -539,9 +560,9 @@ async function chat(request, env, user, ctx) {
   } else if (rapida) {
     params = {
       model: env.MODEL_FAST || "claude-haiku-5-5",
-      max_tokens: 4000,
+      max_tokens: Number(env.MAX_TOKENS || 800),
       system: [system[0], { type: "text", text: system[1].text + INSTRUCCION_HAIKU }],
-      output_config: { effort: "low" },
+      output_config: { effort: img ? "medium" : "low" },
       tools: tools.filter((t) => !SOLO_SONNET.has(t.name)),
       messages: history,
     };
@@ -556,11 +577,21 @@ async function chat(request, env, user, ctx) {
   let container;
   let resp;
   // Contadores de uso de esta consulta (para las estadísticas del administrador)
-  const uso = { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0, usuarios: { [user]: { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0 } }, herramientas: {} };
+  const uso = { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0, usuarios: { [user]: { consultas: 1, fotos: img ? 1 : 0, pdfs: hayPdf ? 1 : 0 } }, herramientas: {}, rutas: { [ruta.motivo]: 1 } };
+  let ampliado = false;
+  try {
   // Si Haiku no puede (marca ESCALAR) y no ha tocado nada, se repite la consulta con Sonnet
   for (let intento = 0; intento < 2; intento++) {
     for (let i = 0; i < 8; i++) {
       resp = await crearConReintento(client, conCache(container ? { ...params, container } : params));
+      // Cortada por max_tokens: se repite una vez con 4 veces más margen (lo normal es que no haga falta)
+      if (resp.stop_reason === "max_tokens" && !ampliado) {
+        ampliado = true;
+        registrarUso(uso, usoModelo(resp));
+        params = { ...params, max_tokens: params.max_tokens * 4 };
+        resp = await crearConReintento(client, conCache(container ? { ...params, container } : params));
+        uso.ampliadas = (uso.ampliadas || 0) + 1;
+      }
       registrarUso(uso, usoModelo(resp));
       for (const b of resp.content) if (b.type === "tool_use") uso.herramientas[b.name] = (uso.herramientas[b.name] || 0) + 1;
       for (const block of resp.content) {
@@ -745,8 +776,8 @@ async function chat(request, env, user, ctx) {
       texts.push("\n\n");
       params = { ...params, messages: [...params.messages, { role: "assistant", content: resp.content }, { role: "user", content: results.map((r) => (typeof r.content === "string" ? { ...r, content: recortar(r.content) } : r)) }] };
     }
-    const usoHerr = Object.keys(uso.herramientas).length;
-    if (params.model === (env.MODEL_FAST || "claude-haiku-5-5") && rapida && texts.join("").includes(ESCALAR) && !usoHerr && intento === 0) {
+    const escribio = Object.keys(uso.herramientas).some((h) => !SOLO_LECTURA.has(h) && h !== "manual_abierto");
+    if (params.model === (env.MODEL_FAST || "claude-haiku-5-5") && rapida && texts.join("").includes(ESCALAR) && !escribio && intento === 0) {
       texts.length = 0; cited.clear(); found.clear(); container = undefined;
       params = paramsSonnet();
       uso.escaladas = 1;
@@ -754,7 +785,11 @@ async function chat(request, env, user, ctx) {
     }
     break;
   }
+  } finally {
+    await client.guardar(ctx); // gasto real de todas las llamadas de esta consulta (también si algo falla)
+  }
   if (/haiku/.test(params.model)) uso.rapidas = 1;
+  uso.modelos = { [/haiku/.test(params.model) ? "haiku" : "sonnet"]: 1 };
   if (resp.stop_reason === "refusal") return json({ text: "No puedo ayudar con esa petición. Prueba a reformularla.", sources: [], model: params.model });
   let text = texts.join("").split(ESCALAR).join("").replace(/\n{3,}/g, "\n\n").trim();
   if (!text) text = "No he podido generar una respuesta. Prueba de nuevo.";
@@ -762,7 +797,7 @@ async function chat(request, env, user, ctx) {
 
   registrar(env, ctx, user, uso);
   // Registro de la consulta para el informe de Dirección (texto, tema y coste; 12 meses)
-  ctx?.waitUntil?.(registrarConsulta(env, user, { texto: String(body.messages.at(-1)?.content || ""), uso, modelo: resp.model || params.model, foto: !!img, pdf: hayPdf }).catch((e) => console.error("Registro consulta", e?.message)));
+  ctx?.waitUntil?.(registrarConsulta(env, user, { texto: String(body.messages.at(-1)?.content || ""), uso, modelo: resp.model || params.model, foto: !!img, pdf: hayPdf, coste: client.coste() }).catch((e) => console.error("Registro consulta", e?.message)));
   const sources = [...(cited.size ? cited : new Map([...found].slice(0, 3)))].map(([url, title]) => ({ url, title }));
   return json({ text, sources, presupuestos, parte, acciones, model: resp.model || params.model });
 }
@@ -775,10 +810,18 @@ function registrarUso(a, b) {
 }
 
 // Un reintento si la API falla por saturación o error interno suyo
+let haikuSinWeb = false; // si el API no acepta la búsqueda web en Haiku, se quita (y se recuerda)
 async function crearConReintento(client, p) {
+  const sinWeb = (x) => ({ ...x, tools: x.tools.filter((t) => t.name !== "web_search") });
+  if (haikuSinWeb && /haiku/.test(p.model) && p.tools?.some((t) => t.name === "web_search")) p = sinWeb(p);
   try {
     return await client.beta.messages.create(p);
   } catch (e) {
+    if (e?.status === 400 && /haiku/.test(p.model) && /web_search|tool/i.test(e?.message || "") && p.tools?.some((t) => t.name === "web_search")) {
+      console.error("Haiku no acepta web_search, sigo sin ella:", e?.message);
+      haikuSinWeb = true;
+      return crearConReintento(client, sinWeb(p));
+    }
     if (![500, 502, 503, 529].includes(e?.status)) throw e;
     await new Promise((r) => setTimeout(r, 1500));
     return client.beta.messages.create(p);

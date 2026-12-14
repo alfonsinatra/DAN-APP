@@ -9,7 +9,7 @@
 //     cae:file:<id> = { nombre, mime, b64 }
 // Nunca se guardan contraseñas de las plataformas (solo el usuario de referencia).
 
-import Anthropic from "@anthropic-ai/sdk";
+import { clienteIA } from "./gasto.js";
 import { enviarEmail } from "./correo.js";
 import { enviarPush } from "./push.js";
 import { tecnicos, gestionaFichajes, madrid } from "./fichajes.js";
@@ -184,7 +184,7 @@ export async function leerDocumento(env, user, { archivo, ambito } = {}) {
   const bloque = mime === "application/pdf" ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: archivo.b64 } }
     : { type: "image", source: { type: "base64", media_type: /^image\/(png|gif|webp)$/.test(mime) ? mime : "image/jpeg", data: archivo.b64 } };
   const tipos = (ambito ? [ambito] : ["empresa", "trabajador"]).flatMap((a) => cfg.tipos[a].map((t) => `${a}:${t.id} = ${t.nombre}`)).join("\n");
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const client = clienteIA(env, { usuario: "sistema", origen: "cae" });
   const r = await client.messages.create({
     model: env.MODEL_DOCS || "claude-haiku-5-5", max_tokens: 800, output_config: { effort: "low" },
     messages: [{ role: "user", content: [bloque, { type: "text", text:
@@ -192,6 +192,7 @@ export async function leerDocumento(env, user, { archivo, ambito } = {}) {
       `Tipos posibles:\n${tipos}\n\nResponde SOLO con un JSON: {"tipo":"ambito:id o null","titular":"DOTICS, NANS, nombre del trabajador o null","emitido":"AAAA-MM-DD o null","caduca":"AAAA-MM-DD o null","nota":"máx. 15 palabras"}. ` +
       `"caduca" solo si el documento trae fecha de caducidad, vencimiento o validez hasta (en una póliza, la fecha de fin del periodo de seguro). No inventes fechas.` }] }],
   });
+  await client.guardar();
   if (r.stop_reason === "refusal") return { error: "No he podido leer el documento." };
   const txt = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
   let j = {}; try { j = JSON.parse(txt.match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch {}

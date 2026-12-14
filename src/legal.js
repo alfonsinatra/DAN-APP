@@ -5,7 +5,7 @@
 // KV: legal:config = { convenio }   legal:hist:<usuario> = [ { id, cuando, pregunta, respuesta, fuentes } ] (últimas 100)
 //     legal:novedades = { cuando, texto, fuentes }
 
-import Anthropic from "@anthropic-ai/sdk";
+import { clienteIA } from "./gasto.js";
 import { enviarEmail } from "./correo.js";
 import { enviarPush } from "./push.js";
 import { tecnicos, gestionaFichajes } from "./fichajes.js";
@@ -40,10 +40,10 @@ Reglas:
 - Termina siempre con una línea en cursiva: «Orientativo: en casos delicados (despidos, sanciones, bajas, conflictos) confírmalo con la gestoría o un abogado laboralista.»`;
 }
 
-async function preguntarIA(env, system, mensajes, maxUses = 6) {
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+async function preguntarIA(env, system, mensajes, maxUses = 2, quien = "sistema") {
+  const client = clienteIA(env, { usuario: quien, origen: "legal" });
   let params = {
-    model: env.MODEL_MAIN || "claude-sonnet-5-5", max_tokens: 6000, system,
+    model: env.MODEL_MAIN || "claude-sonnet-5-5", max_tokens: 3000, system,
     output_config: { effort: "medium" },
     tools: [{ type: "web_search_20260318", name: "web_search", max_uses: maxUses, allowed_domains: DOMINIOS, user_location: { type: "approximate", country: "ES", region: "Madrid", timezone: "Europe/Madrid" } }],
     betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", messages: mensajes,
@@ -60,6 +60,7 @@ async function preguntarIA(env, system, mensajes, maxUses = 6) {
     if (r.stop_reason === "pause_turn") { params = { ...params, messages: [...params.messages, { role: "assistant", content: r.content }] }; continue; }
     break;
   }
+  await client.guardar();
   return { texto: textos.join("").trim(), fuentes: [...fuentes].map(([url, titulo]) => ({ url, titulo })).slice(0, 12) };
 }
 
@@ -74,7 +75,7 @@ export async function consultar(env, user, { pregunta, seguir } = {}) {
   // Para repreguntar sobre la última respuesta ("¿y si es en verano?")
   const previa = seguir ? hist.find((h) => h.id === seguir) : null;
   const mensajes = previa ? [{ role: "user", content: previa.pregunta }, { role: "assistant", content: previa.respuesta }, { role: "user", content: pregunta.slice(0, 4000) }] : [{ role: "user", content: pregunta.slice(0, 4000) }];
-  const r = await preguntarIA(env, sistema(cfg.convenio, "DOTICS AUTOMATISMOS S.L. y NANS GLOBAL SERVICES S.L."), mensajes);
+  const r = await preguntarIA(env, sistema(cfg.convenio, "DOTICS AUTOMATISMOS S.L. y NANS GLOBAL SERVICES S.L."), mensajes, 2, user);
   const item = { id: crypto.randomUUID().slice(0, 8), cuando: new Date().toISOString(), pregunta: pregunta.slice(0, 4000), respuesta: r.texto, fuentes: r.fuentes, sigue: previa?.id || null };
   hist.unshift(item);
   await env.DAN_KV.put(k, JSON.stringify(hist.slice(0, 100)));
@@ -92,7 +93,7 @@ export async function novedadesSemanales(env) {
   const cfg = await configLegal(env);
   const r = await preguntarIA(env, sistema(cfg.convenio, "DOTICS AUTOMATISMOS S.L. y NANS GLOBAL SERVICES S.L."), [{ role: "user", content:
     "Revisión semanal: busca las novedades de los últimos 7-10 días en normativa laboral y de Seguridad Social en España y en la Comunidad de Madrid que puedan afectar a una pequeña empresa de automatismos e instalaciones con unos 8 trabajadores: SMI, cotizaciones, registro de jornada, reducción de jornada, permisos, calendario laboral y festivos, tablas salariales o revisión del convenio, PRL, protección de datos laboral y sentencias relevantes. " +
-    "Si no hay nada relevante, dilo en una línea. Si hay algo, lista cada novedad con qué cambia, desde cuándo, a quién afecta, qué tiene que hacer la empresa y el enlace oficial." }], 8);
+    "Si no hay nada relevante, dilo en una línea. Si hay algo, lista cada novedad con qué cambia, desde cuándo, a quién afecta, qué tiene que hacer la empresa y el enlace oficial." }], 2, "sistema");
   const item = { cuando: new Date().toISOString(), texto: r.texto, fuentes: r.fuentes };
   await env.DAN_KV.put("legal:novedades", JSON.stringify(item));
   const oficina = tecnicos(env).filter((n) => gestionaFichajes(env, n));

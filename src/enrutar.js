@@ -1,45 +1,75 @@
-// Ahorro de coste: qué consultas puede contestar el modelo barato (Haiku) y caché del prompt.
-// Regla: solo lo sencillo y de datos va a Haiku; presupuestos, partes, subcontratas, fotos, PDF,
-// dudas técnicas, correo y todo lo que no esté claro sigue en Sonnet. Haiku puede devolver la
-// consulta a Sonnet con la marca ESCALAR si ve que no puede.
+// Ahorro de coste (regla de Alfonso, 14-12-2026): Haiku por defecto para TODO.
+// Sonnet solo si: el técnico pulsa «Consulta difícil» (o lo dice), es un presupuesto / PRT / subcontrata
+// (también confirmar uno), hay un PDF, o Haiku contesta que no puede (marca ESCALAR).
 
 export const ESCALAR = "[[SONNET]]";
 
-// Lo que nunca va a Haiku (aunque también parezca sencillo)
-const COMPLEJO = /presupuest|subcontrat|\bpartes?\b|partida|margen|cuadro|placa|fotoc[eé]lula|motor|final(es)? de carrera|encoder|program|error|\bno (abre|cierra|funciona|va|arranca|para)\b|falla|fallo|pita|parpade|manual|esquema|conect(o|ar)|cablea|configur|ajust|\bc[oó]mo (se|hago|hacer|puedo|conecto|cambio|pongo)\b|\bpor qu[eé]\b|ley|convenio|legal|correo|e-?mail|\bmail\b|redact|carta|contrato|buscar? en internet|precio|cu[aá]nto cuesta|tarifa|factura|foto|imagen|pdf|cliente nuevo|instalaci[oó]n nueva|estelorder|stelorder|\bstel\b|\b(prt|pdt|abt|fac)\b|albar[aá]n|pedido de trabajo|cat[aá]logo/i;
-
-// Intenciones sencillas (datos y gestiones con herramienta)
-const SENCILLO = /fich(o|ar|aje|ajes)|\b(entrada|salida)\b|vacaciones|d[ií]as (libres|que me quedan)|permiso|\bbaja\b|qu[eé] tengo (hoy|mañana)|mi d[ií]a|agenda|recordatorio|recu[eé]rdame|ap[uú]ntame|d[oó]nde est[aá]|localiza|por d[oó]nde (anda|va)|ubicaci[oó]n|aver[ií]as?\b|en curso|ya no voy|voy de camino|estad[ií]stic|cu[aá]nt[oa]s|horas|gastos?|ticket|monedero|saldo|carolina|avisos|m[uú]sica|canci[oó]n|spotify|\bpon (a|el|la|una|un|m[uú]sica|algo)\b|p[aá]ra(la)? (la )?m[uú]sica|siguiente|volumen|mantenimientos?|encuestas?|reseñas?|personal|plantilla|documentos? (caduca|que caducan)|caducan|plataformas|qu[eé] hora|qu[eé] d[ií]a|gracias|vale|ok|perfecto|de acuerdo|s[ií],? (adelante|confirma|vale|hazlo|env[ií]a)|no,? (gracias|d[eé]jalo)/i;
-
-// Si DAN estaba con algo complejo (p. ej. preguntando datos de un presupuesto), se sigue en Sonnet
-const CONTEXTO_COMPLEJO = /presupuest|subcontrat|parte de trabajo|\bparte\b|partida|margen|precio|firma del cliente|\bstel\b|\b(prt|pdt|abt)\b/i;
+// Presupuestos (DAN, STEL PRT/PDT, subcontratas): siempre Sonnet
+const PRESUPUESTO = /presupuest|subcontrat|\b(prt|pdt)\b|partida|margen|cuadro de precios|oferta econ[oó]mica/i;
+// Si DAN estaba con un presupuesto (resumen, pidiendo precios o confirmación), se sigue en Sonnet
+const CONTEXTO_PRESUPUESTO = /presupuest|subcontrat|\b(prt|pdt)\b|partida|margen|base imponible|¿lo genero/i;
+// «Consulta difícil» dicha por voz o escrita al principio
+export const DIFICIL = /^\s*(consulta dif[ií]cil|pregunta dif[ií]cil|pi[eé]nsalo bien|modo experto)\b[\s,.:;-]*/i;
 
 const texto = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b.type === "text").map((b) => b.text).join(" ") : "");
 
-export function esSencilla(history, { img = false, pdf = false } = {}) {
-  if (img || pdf || !history.length) return false;
+// Devuelve { modelo: "haiku" | "sonnet", motivo }
+export function elegirModelo(history, { pdf = false, dificil = false, partesSonnet = false } = {}) {
+  if (dificil) return { modelo: "sonnet", motivo: "dificil" };
+  if (pdf) return { modelo: "sonnet", motivo: "pdf" };
   const last = history[history.length - 1];
-  if (typeof last.content !== "string") return false;
-  const t = last.content.trim();
-  if (!t || t.length > 300) return false;
-  if (COMPLEJO.test(t) || !SENCILLO.test(t)) return false;
+  const t = texto(last?.content);
+  if (DIFICIL.test(t)) return { modelo: "sonnet", motivo: "dificil" };
+  if (PRESUPUESTO.test(t)) return { modelo: "sonnet", motivo: "presupuesto" };
   const prev = [...history].reverse().find((m) => m.role === "assistant");
-  if (prev && CONTEXTO_COMPLEJO.test(texto(prev.content).slice(-600))) return false;
-  return true;
+  if (prev && CONTEXTO_PRESUPUESTO.test(texto(prev.content).slice(-800))) return { modelo: "sonnet", motivo: "presupuesto" };
+  if (partesSonnet && /\bparte\b/i.test(t + " " + texto(prev?.content).slice(-400))) return { modelo: "sonnet", motivo: "parte" };
+  return { modelo: "haiku", motivo: "normal" };
 }
 
-// Herramientas que Haiku no usa (se quedan para Sonnet)
-export const SOLO_SONNET = new Set(["web_search", "crear_presupuesto", "preparar_parte", "convertir_subcontrata", "correo"]);
+// Herramientas que Haiku no usa (presupuestos)
+export const SOLO_SONNET = new Set(["crear_presupuesto", "convertir_subcontrata"]);
+// Herramientas que solo leen: si Haiku las usó y aun así pide Sonnet, se puede repetir sin riesgo
+export const SOLO_LECTURA = new Set(["web_search", "manuales", "historial_y_fichas", "consultar_agenda", "estadisticas", "localizar_tecnico", "consultas_de_mi_ubicacion"]);
 
-export const INSTRUCCION_HAIKU = `\n\nIMPORTANTE (modo rápido): si para contestar necesitas hacer un presupuesto o un PRT, crear o convertir algo en STEL, un parte de trabajo, convertir una subcontrata, buscar en internet, leer el correo, analizar una foto o PDF, o resolver una duda técnica de una instalación, NO lo intentes: responde solo con ${ESCALAR} y nada más.`;
+export const INSTRUCCION_HAIKU = `\n\nIMPORTANTE: si para contestar necesitas hacer un presupuesto, un PRT o convertir una subcontrata, o la pregunta es una duda técnica muy difícil que no sabes resolver bien, NO lo intentes: responde solo con ${ESCALAR} y nada más (otro modelo lo hará).`;
+
+// Historial: solo los últimos N mensajes enteros; lo anterior va como un resumen corto hecho en código
+// (sin llamar a la IA) para no perder datos que ya dio el técnico (cliente, dirección...).
+export function recortarHistorial(history, n = 4, maxResumen = 1500) {
+  if (history.length <= n) return [...history];
+  let inicio = history.length - n;
+  if (history[inicio].role !== "user") inicio--; // que empiece por el técnico
+  const viejos = history.slice(0, inicio);
+  const recientes = history.slice(inicio).map((m) => ({ ...m }));
+  // Un PDF (subcontrata) se conserva aunque sea antiguo: va pegado al primer mensaje que se manda
+  const conPdf = viejos.filter((m) => Array.isArray(m.content) && m.content.some((b) => b.type === "document")).at(-1);
+  const lineas = [];
+  for (const m of viejos) {
+    const t = texto(m.content).replace(/\s+/g, " ").trim();
+    if (t) lineas.push(`${m.role === "user" ? "Técnico" : "DAN"}: ${t.slice(0, m.role === "user" ? 220 : 160)}`);
+  }
+  let resumen = lineas.join("\n");
+  if (resumen.length > maxResumen) resumen = "…" + resumen.slice(-maxResumen);
+  const cab = `[Resumen de lo hablado antes en esta conversación]\n${resumen}\n[Fin del resumen]\n\n`;
+  const primero = recientes[0];
+  const docs = conPdf ? conPdf.content.filter((b) => b.type === "document") : [];
+  if (typeof primero.content === "string") primero.content = docs.length ? [...docs, { type: "text", text: cab + primero.content }] : cab + primero.content;
+  else primero.content = [...docs, { type: "text", text: cab }, ...primero.content];
+  return recientes;
+}
 
 // Caché del prompt: un punto en la última herramienta, otro en la parte fija del system
 // y otro en el último bloque del último mensaje (se quita de los anteriores: máximo 4 puntos).
 const CC = { type: "ephemeral" }; // 5 min: la conversación en curso
-export const CC_1H = { type: "ephemeral", ttl: "1h" }; // 1 hora: herramientas y prompt fijo (lo comparte todo el equipo en horario de trabajo)
+export const CC_1H = { type: "ephemeral", ttl: "1h" }; // 1 hora: herramientas y prompt fijo (lo comparte todo el equipo)
+// Haiku (muchas consultas repartidas en el día): 1 hora. Sonnet (pocas, en ráfagas: un presupuesto son
+// varios mensajes seguidos): 5 min, porque escribir la caché de 1 h cuesta el doble que la entrada.
 export function conCache(params) {
   const p = { ...params };
-  if (Array.isArray(p.tools) && p.tools.length) p.tools = p.tools.map((t, i) => (i === p.tools.length - 1 ? { ...t, cache_control: CC_1H } : t));
+  const fijo = /haiku/.test(p.model || "") ? CC_1H : CC;
+  if (Array.isArray(p.tools) && p.tools.length) p.tools = p.tools.map((t, i) => (i === p.tools.length - 1 ? { ...t, cache_control: fijo } : t));
+  if (Array.isArray(p.system)) p.system = p.system.map((b) => (b?.cache_control ? { ...b, cache_control: fijo } : b));
   if (Array.isArray(p.messages) && p.messages.length) {
     p.messages = p.messages.map((m, i) => {
       const ultimo = i === p.messages.length - 1;
@@ -47,7 +77,6 @@ export function conCache(params) {
       if (!Array.isArray(m.content)) return m;
       const content = m.content.map((b) => { if (!b || !b.cache_control) return b; const { cache_control, ...r } = b; return r; });
       if (ultimo && m.role === "user") {
-        // El último bloque que admite caché (no los de pensamiento)
         for (let j = content.length - 1; j >= 0; j--) if (!["thinking", "redacted_thinking"].includes(content[j]?.type)) { content[j] = { ...content[j], cache_control: CC }; break; }
       }
       return { ...m, content };
