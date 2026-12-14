@@ -475,3 +475,5 @@ body.perfil-sin-coche #btnConduccion { display: none !important; }
 .cons-p { margin: 6px 0; padding: 6px 8px; border: 1px solid rgba(120,180,255,.18); border-radius: 10px; }
 .cons-p summary { cursor: pointer; }
 .cons-q { padding: 6px 0; border-top: 1px solid rgba(120,180,255,.1); font-size: 14px; }
+.rr-guardar-msg { margin: 8px 0 4px; font-weight: 600; }
+.campo-error { outline: 2px solid #ff5a5a; }

@@ -152,7 +152,7 @@ export async function cambiarPersonal(env, user, b = {}) {
     if (x.vacaciones) {
       const anio = new Date().toISOString().slice(0, 4); const c = (await env.DAN_KV.get("rrhh:config", "json")) || {};
       c.personas = c.personas || {}; c.personas[anio] = c.personas[anio] || {}; c.personas[anio][x.nombre] = { ...(c.personas[anio][x.nombre] || {}), vacaciones: x.vacaciones };
-      await env.DAN_KV.put("rrhh:config", JSON.stringify(c));
+      await env.DAN_KV.put("rrhh:config", JSON.stringify(c)); (await import("./rrhh.js")).olvidarCfgReciente();
     }
   }
   if (acc === "alta" && b.cae && x.rol !== "ceo") {

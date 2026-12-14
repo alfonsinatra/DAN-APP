@@ -1616,7 +1616,7 @@ function pintarAjustes(d) {
     <div id="rrTiposEd">${d.tipos.map((t) => filaTipo(t)).join("")}</div>
     <button class="btn fich-mini" id="rrTipoMas">＋ Añadir tipo</button>
     <div class="fich-nota">Cupo vacío = sin límite (se registra y ya está). Las vacaciones usan los días de cada persona.</div>
-    <button class="btn primary fich-grande" id="rrGuardar">Guardar ajustes</button>
+    <button class="btn primary fich-grande" id="rrGuardar">Guardar ajustes</button><div id="rrGuardarMsg" class="rr-guardar-msg"></div>
     ${(d.historial || []).length ? `<h4>Cambios hechos (${escF(d.anio)})</h4>${d.historial.map((h) => `<div class="stat-line small">${escF(new Date(h.cuando).toLocaleDateString("es-ES"))} · <b>${escF(h.persona)}</b> · ${escF({ vacaciones: "días del año", arrastre: "año pasado / a cuenta", previos: "disfrutados", disfrutados: "disfrutados" }[h.campo] || h.campo)}: ${hNum(h.antes)} → ${hNum(h.despues)} · ${escF(h.por)}${h.motivo ? " · «" + escF(h.motivo) + "»" : ""}</div>`).join("")}` : ""}`;
   // Recalcula «Quedan» al escribir
   document.querySelectorAll(".rr-aj").forEach((c) => c.addEventListener("input", () => {
@@ -1626,12 +1626,27 @@ function pintarAjustes(d) {
   $("rrhhAnio").onchange = () => cargarRRHH();
   $("rrTipoMas").onclick = () => $("rrTiposEd").insertAdjacentHTML("beforeend", filaTipo({ id: "", nombre: "", unidad: "dias", cupo: null, clase: "permiso" }));
   $("rrTiposEd").onclick = (e) => { if (e.target.classList.contains("rr-quitar")) e.target.closest(".rr-tipo").remove(); };
+  // Valores con los que se abrió, para saber si se han cambiado días (entonces el motivo es obligatorio)
+  document.querySelectorAll(".rr-aj input").forEach((i) => (i.dataset.orig = i.value));
+  const avisar = (t) => { $("rrhhMsg").textContent = t; $("rrGuardarMsg").textContent = t; };
   $("rrGuardar").onclick = async () => {
     const personas = {};
     document.querySelectorAll(".rr-aj").forEach((c) => (personas[c.dataset.per] = { vacaciones: c.querySelector(".aj-vac").value, arrastre: c.querySelector(".aj-arr").value, disfrutados: c.querySelector(".aj-dis").value }));
     const tipos = [...document.querySelectorAll(".rr-tipo")].map((f) => ({ id: f.dataset.id, nombre: f.querySelector(".rt-nom").value.trim(), unidad: f.querySelector(".rt-uni").value, cupo: f.dataset.id === "vacaciones" ? "persona" : f.querySelector(".rt-cupo").value, clase: f.dataset.clase, justificante: f.dataset.just === "1" }));
-    try { await api("/api/rrhh/ajustes", { guardar: true, anio: $("rrhhAnio").value, personas, tipos, motivo: $("rrMotivo").value }); $("rrhhMsg").textContent = "✅ Ajustes guardados."; cargarRRHH(); $("rrhhPanel").scrollTo(0, 0); }
-    catch (e) { $("rrhhMsg").textContent = "⚠️ " + e.message; $("rrhhPanel").scrollTo(0, 0); }
+    const cambiado = [...document.querySelectorAll(".rr-aj input")].some((i) => num(i.value) !== num(i.dataset.orig));
+    let motivo = $("rrMotivo").value.trim();
+    if (cambiado && !motivo) {
+      motivo = (prompt("¿Motivo del cambio de días? (queda registrado)", "") || "").trim();
+      if (!motivo) { avisar("⚠️ Falta el motivo del cambio: escríbelo y vuelve a pulsar Guardar."); $("rrMotivo").classList.add("campo-error"); $("rrMotivo").focus(); return; }
+      $("rrMotivo").value = motivo;
+    }
+    $("rrGuardar").disabled = true; avisar("Guardando…");
+    try {
+      // Se pinta con lo que devuelve el servidor al guardar (no se vuelve a leer: evita ver datos de hace un minuto)
+      const r = await api("/api/rrhh/ajustes", { guardar: true, anio: $("rrhhAnio").value, personas, tipos, motivo });
+      pintarAjustes(r);
+      avisar(cambiado ? "✅ Guardado. Ya se ve en «Vacaciones de todos» y en el saldo de cada uno." : "✅ Ajustes guardados.");
+    } catch (e) { avisar("⚠️ No se ha guardado: " + e.message); $("rrGuardar").disabled = false; }
   };
 }
 function filaTipo(t) {

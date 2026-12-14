@@ -34,8 +34,13 @@ export const esEmpleado = (env, n) => !exentos(env).includes(norm(n));
 const empleados = (env) => tecnicos(env).filter((n) => esEmpleado(env, n));
 const oficina = (env) => tecnicos(env).filter((n) => gestionaFichajes(env, n));
 
+// KV puede devolver durante ~1 minuto el valor anterior a una escritura: lo recién guardado se
+// recuerda en memoria y manda sobre la lectura de KV mientras tanto.
+let cfgReciente = null;
+export const olvidarCfgReciente = () => { cfgReciente = null; };
 async function config(env) {
-  const c = (await env.DAN_KV.get("rrhh:config", "json")) || {};
+  const leido = (await env.DAN_KV.get("rrhh:config", "json")) || {};
+  const c = cfgReciente && Date.now() - cfgReciente.ts < 120000 ? JSON.parse(cfgReciente.json) : leido;
   return { tipos: Array.isArray(c.tipos) && c.tipos.length ? c.tipos : TIPOS_DEFECTO, personas: c.personas || {} };
 }
 const tipoDe = (cfg, id) => cfg.tipos.find((t) => t.id === id);
@@ -284,6 +289,7 @@ export async function ajustes(env, user, b = {}) {
     const motivo = String(b.motivo || "").trim().slice(0, 200);
     if (cambios.length && !motivo) return { error: "Pon el motivo del cambio de días (queda registrado)." };
     await env.DAN_KV.put("rrhh:config", JSON.stringify(cfg));
+    cfgReciente = { ts: Date.now(), json: JSON.stringify(cfg) };
     if (cambios.length) {
       const log = (await env.DAN_KV.get("rrhh:ajustes:log", "json")) || [];
       const cuando = new Date().toISOString();
