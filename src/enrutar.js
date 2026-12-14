@@ -6,13 +6,13 @@
 export const ESCALAR = "[[SONNET]]";
 
 // Lo que nunca va a Haiku (aunque también parezca sencillo)
-const COMPLEJO = /presupuest|subcontrat|\bpartes?\b|partida|margen|cuadro|placa|fotoc[eé]lula|motor|final(es)? de carrera|encoder|program|error|\bno (abre|cierra|funciona|va|arranca|para)\b|falla|fallo|pita|parpade|manual|esquema|conect(o|ar)|cablea|configur|ajust|\bc[oó]mo (se|hago|hacer|puedo|conecto|cambio|pongo)\b|\bpor qu[eé]\b|ley|convenio|legal|correo|e-?mail|\bmail\b|redact|carta|contrato|buscar? en internet|precio|cu[aá]nto cuesta|tarifa|factura|foto|imagen|pdf|cliente nuevo|instalaci[oó]n nueva|estelorder|stelorder/i;
+const COMPLEJO = /presupuest|subcontrat|\bpartes?\b|partida|margen|cuadro|placa|fotoc[eé]lula|motor|final(es)? de carrera|encoder|program|error|\bno (abre|cierra|funciona|va|arranca|para)\b|falla|fallo|pita|parpade|manual|esquema|conect(o|ar)|cablea|configur|ajust|\bc[oó]mo (se|hago|hacer|puedo|conecto|cambio|pongo)\b|\bpor qu[eé]\b|ley|convenio|legal|correo|e-?mail|\bmail\b|redact|carta|contrato|buscar? en internet|precio|cu[aá]nto cuesta|tarifa|factura|foto|imagen|pdf|cliente nuevo|instalaci[oó]n nueva|estelorder|stelorder|\bstel\b|\b(prt|pdt|abt|fac)\b|albar[aá]n|pedido de trabajo|cat[aá]logo/i;
 
 // Intenciones sencillas (datos y gestiones con herramienta)
 const SENCILLO = /fich(o|ar|aje|ajes)|\b(entrada|salida)\b|vacaciones|d[ií]as (libres|que me quedan)|permiso|\bbaja\b|qu[eé] tengo (hoy|mañana)|mi d[ií]a|agenda|recordatorio|recu[eé]rdame|ap[uú]ntame|d[oó]nde est[aá]|localiza|por d[oó]nde (anda|va)|ubicaci[oó]n|aver[ií]as?\b|en curso|ya no voy|voy de camino|estad[ií]stic|cu[aá]nt[oa]s|horas|gastos?|ticket|monedero|saldo|carolina|avisos|m[uú]sica|canci[oó]n|spotify|\bpon (a|el|la|una|un|m[uú]sica|algo)\b|p[aá]ra(la)? (la )?m[uú]sica|siguiente|volumen|mantenimientos?|encuestas?|reseñas?|personal|plantilla|documentos? (caduca|que caducan)|caducan|plataformas|qu[eé] hora|qu[eé] d[ií]a|gracias|vale|ok|perfecto|de acuerdo|s[ií],? (adelante|confirma|vale|hazlo|env[ií]a)|no,? (gracias|d[eé]jalo)/i;
 
 // Si DAN estaba con algo complejo (p. ej. preguntando datos de un presupuesto), se sigue en Sonnet
-const CONTEXTO_COMPLEJO = /presupuest|subcontrat|parte de trabajo|\bparte\b|partida|margen|precio|firma del cliente/i;
+const CONTEXTO_COMPLEJO = /presupuest|subcontrat|parte de trabajo|\bparte\b|partida|margen|precio|firma del cliente|\bstel\b|\b(prt|pdt|abt)\b/i;
 
 const texto = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b.type === "text").map((b) => b.text).join(" ") : "");
 
@@ -31,7 +31,7 @@ export function esSencilla(history, { img = false, pdf = false } = {}) {
 // Herramientas que Haiku no usa (se quedan para Sonnet)
 export const SOLO_SONNET = new Set(["web_search", "crear_presupuesto", "preparar_parte", "convertir_subcontrata", "correo"]);
 
-export const INSTRUCCION_HAIKU = `\n\nIMPORTANTE (modo rápido): si para contestar necesitas hacer un presupuesto, un parte de trabajo, convertir una subcontrata, buscar en internet, leer el correo, analizar una foto o PDF, o resolver una duda técnica de una instalación, NO lo intentes: responde solo con ${ESCALAR} y nada más.`;
+export const INSTRUCCION_HAIKU = `\n\nIMPORTANTE (modo rápido): si para contestar necesitas hacer un presupuesto o un PRT, crear o convertir algo en STEL, un parte de trabajo, convertir una subcontrata, buscar en internet, leer el correo, analizar una foto o PDF, o resolver una duda técnica de una instalación, NO lo intentes: responde solo con ${ESCALAR} y nada más.`;
 
 // Caché del prompt: un punto en la última herramienta, otro en la parte fija del system
 // y otro en el último bloque del último mensaje (se quita de los anteriores: máximo 4 puntos).
