@@ -263,5 +263,8 @@ export async function convertirSubcontrata(env, input, tecnico) {
       drive: drive.ok ? "Guardado en Google Drive (presupuesto y hoja de control)" : `No guardado en Drive (${drive.motivo})`,
     },
     pdfB64,
+    // Para STEL: el presupuesto ya con precios de venta y una nota interna con proveedor y coste
+    presupuesto,
+    notaInterna: `Subcontrata de ${input.proveedor || "proveedor"}${input.ref_proveedor ? " (ref. " + input.ref_proveedor + ")" : ""}. Coste ${eur(conv.costeTotC)} €, venta ${eur(calc.baseC)} €, diferencia ${eur(difC)} €.`,
   };
 }

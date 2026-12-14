@@ -33,6 +33,7 @@ import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as 
 import { conPersonal, sesionValida, puestoDe, PUESTOS, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
 import { IDIOMAS, idiomaDe, instruccionIdioma } from "./idioma.js";
 import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
+import { TOOL_STELORDER, stelorderTool, stelConfigurado, crearEnStel } from "./stelorder.js";
 import { TOOL_LOCALIZAR, TOOL_MIS_CONSULTAS, localizarTecnico, misConsultas, recibirUbicacion } from "./ubicacion.js";
 
 const MAX_HISTORY = 20;
@@ -501,6 +502,7 @@ async function chat(request, env, user, ctx) {
     ...(env.DAN_KV && puedeSpotify(env, user) && spotifyConfigurado(env) ? [TOOL_MUSICA] : []),
     ...(env.DAN_KV && gestionaPersonal(env, user) ? [TOOL_PERSONAL] : []),
     ...(trelloConfigurado(env) ? [TOOL_AVERIAS] : []),
+    ...(stelConfigurado(env) ? [TOOL_STELORDER] : []),
     ...(esAdmin(env, user) ? [TOOL_ESTADISTICAS, TOOL_EMPRESA] : []),
     ...(esEquipoCarolina(env, user) ? [TOOL_CAROLINA] : []),
     ...(esAdmin(env, user) && correoConfigurado(env) && (await cuentasCorreo(env, user)).length ? [TOOL_CORREO] : []),
@@ -640,6 +642,11 @@ async function chat(request, env, user, ctx) {
           results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
           continue;
         }
+        if (block.name === TOOL_STELORDER.name) {
+          const out = await stelorderTool(env, block.input, { admin: esAdmin(env, user) });
+          results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
+          continue;
+        }
         if (block.name === TOOL_HISTORIAL.name) {
           const out = await historialTool(env, block.input, user).catch((e) => ({ error: "Error al leer el historial: " + e?.message }));
           results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error }
@@ -696,6 +703,12 @@ async function chat(request, env, user, ctx) {
           if (out.error) {
             results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error });
           } else {
+            // DOTICS: además se crea en STEL Order como presupuesto de trabajo pendiente (nunca se envía al cliente)
+            {
+              const sub = block.name === TOOL_SUBCONTRATA.name;
+              const st = await crearEnStel(env, sub ? out.presupuesto : block.input, { numero: out.resultado.numero, tecnico: user, notaInterna: sub ? out.notaInterna : "" });
+              if (st) out.resultado.stelorder = st.ok ? st.nota : `NO creado en STEL: ${st.motivo}`;
+            }
             presupuestos.push({ ...out.resultado, pdf: out.pdfB64 });
             const empresa = out.resultado.empresa;
             const aC = (s) => Math.round(parseFloat(String(s || "0").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")) * 100) || 0;
