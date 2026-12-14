@@ -1030,15 +1030,19 @@ function pintarAverias(d) {
     (!d.ok ? `<div class="stat-line">⚠️ ${e(d.motivo || "Trello no disponible")}</div>` :
       (d.averias.length ? d.averias.map((a) => `<div class="averia ${a.urgente ? "urgente" : ""}" data-id="${e(a.id)}"><div class="av-tit">${a.urgente ? '<span class="prio urg">🚨 URGENTE</span> ' : '<span class="prio">🟢 NORMAL</span> '}${e(a.direccion || a.cliente || a.titulo)}</div>
         <div>${e(a.descripcion || a.titulo)}</div><div class="small">${e(a.cliente || "")}${a.cliente ? " · " : ""}${haceCuanto(a.creada)}${a.telefono ? " · 📞 " + e(a.telefono) : ""}</div>
-        <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}<button class="btn av-anular" data-id="${e(a.id)}" title="Anular">❌</button></div></div>`).join("")
+        <div class="av-acc"><button class="btn av-voy">🚗 Voy de camino</button><button class="btn av-hparte" data-id="${e(a.id)}" title="Hacer el parte de esta avería">📋 Parte</button>${a.direccion ? `<a class="btn" href="${e(mapsIr(a.direccion))}" target="_blank" rel="noopener">📍</a>` : ""}<button class="btn av-anular" data-id="${e(a.id)}" title="Anular">❌</button></div></div>`).join("")
         : `<div class="stat-line">No hay averías pendientes. 👍</div>`)) +
     `<button class="btn agenda-btn av-nueva">➕ Dar de alta una avería</button>` +
     ((d.en_curso || []).filter((a) => !d.activa || a.id !== d.activa.id).length ? `<h4 class="av-h">🚗 En curso</h4>` + d.en_curso.filter((a) => !d.activa || a.id !== d.activa.id).map((a) =>
-      `<div class="averia curso"><div class="av-tit">${a.tecnico ? "👷 " + e(a.tecnico) : "⚪ Sin asignar"} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div><div class="av-acc"><button class="btn av-anular" data-id="${e(a.id)}">❌ Anular</button></div></div>`).join("") : "") +
+      `<div class="averia curso"><div class="av-tit">${a.tecnico ? "👷 " + e(a.tecnico) : "⚪ Sin asignar"} · ${e(a.direccion || a.cliente || a.titulo)}</div><div class="small">${e(a.descripcion || a.titulo)}</div><div class="av-acc"><button class="btn av-hparte" data-id="${e(a.id)}">📋 Hacer el parte</button><button class="btn av-anular" data-id="${e(a.id)}">❌ Anular</button></div></div>`).join("") : "") +
     (push && Notification.permission !== "granted" ? `<button class="btn agenda-btn av-push">🔔 Activar avisos de averías nuevas</button>` : "");
   const b = $("averiasBody");
   b.querySelectorAll(".av-voy").forEach((x) => (x.onclick = () => elegirMinutos(x, (min) => aceptar(x.closest(".averia").dataset.id, min))));
   b.querySelector(".av-parte")?.addEventListener("click", () => { $("averiasPanel").classList.add("hidden"); send("Quiero hacer el parte de la avería en curso."); });
+  b.querySelectorAll(".av-hparte").forEach((x) => (x.onclick = () => {
+    const a = [...(d.averias || []), ...(d.en_curso || [])].find((y) => y.id === x.dataset.id);
+    if (a) parteDeAveria(a, () => { $("averiasPanel").classList.add("hidden"); }, (msg) => { $("averiasMsg").textContent = "⚠️ " + msg; });
+  }));
   b.querySelector(".av-soltar")?.addEventListener("click", async () => { await api("/api/averias/soltar", {}).catch(() => {}); cargarAverias(true); });
   b.querySelector(".av-push")?.addEventListener("click", activarPush);
   b.querySelectorAll(".av-anular").forEach((x) => (x.onclick = () => pedirMotivo(x)));
@@ -2824,6 +2828,15 @@ function averiasParaParte() {
   for (const a of [...(d.en_curso || []).filter((x) => mia(x.tecnico)), ...(d.averias || []).filter((x) => mia(x.asignados))]) if (!out.some((o) => o.id === a.id)) out.push(a);
   return out.slice(0, 4);
 }
+// Parte vinculado a una avería de Trello: queda como avería en curso y DAN rellena el parte con sus datos
+async function parteDeAveria(av, antes, alFallar) {
+  if (busy) return;
+  try {
+    if (!av.activa) { await api("/api/averias/vincular", { id: av.id }); cargarAverias().catch(() => {}); }
+    antes?.();
+    send(`Quiero hacer el parte de la avería ${av.activa ? "en curso" : "de Trello"}: ${av.titulo}.`);
+  } catch (e) { alFallar?.(e.message); }
+}
 $("btnParte").onclick = async () => {
   if (busy) return;
   stopSpeaking();
@@ -2844,14 +2857,10 @@ $("btnParte").onclick = async () => {
     if (busy) return;
     box.querySelectorAll("button").forEach((x) => (x.disabled = true));
     if (b.dataset.emp) return elegirEmpresaParte(b.dataset.emp);
-    const av = avs[+b.dataset.av];
-    try {
-      if (!av.activa) { await api("/api/averias/vincular", { id: av.id }); cargarAverias().catch(() => {}); }
-      send(`Quiero hacer el parte de la avería ${av.activa ? "en curso" : "de Trello"}: ${av.titulo}.`);
-    } catch (e) {
-      addMessage("assistant", "No he podido vincular la avería: " + e.message, { error: true });
+    parteDeAveria(avs[+b.dataset.av], null, (msg) => {
+      addMessage("assistant", "No he podido vincular la avería: " + msg, { error: true });
       box.querySelectorAll("button").forEach((x) => (x.disabled = false));
-    }
+    });
   });
   (div || log.lastElementChild)?.appendChild(box);
   conversa = true;
