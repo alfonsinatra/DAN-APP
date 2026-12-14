@@ -338,7 +338,7 @@ export const TOOL_STELORDER = {
     "buscar_clientes: datos de un cliente (nombre, CIF, teléfono, correo). " +
     "facturas_pendientes: facturas sin cobrar de un cliente (cliente = nombre o CIF). " +
     "catalogo: precio de venta y stock de un producto o servicio del catálogo (texto = marca, modelo o referencia, ej. 'FAAC 391'). " +
-    "convertir: pasa un documento al siguiente paso en STEL (PRT → PDT, PDT → ABT y, si está activado, ABT → FAC en borrador) copiando sus líneas y enlazándolo; úsalo SOLO después de que el usuario lo confirme expresamente. " +
+    "convertir: pasa un documento al siguiente paso en STEL (PRT → PDT, PDT → ABT; facturas no) copiando sus líneas y enlazándolo; úsalo SOLO después de que el usuario lo confirme expresamente. " +
     "El resto de acciones son de solo lectura.",
   input_schema: {
     type: "object",
