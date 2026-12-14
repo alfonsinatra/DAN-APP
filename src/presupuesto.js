@@ -19,8 +19,9 @@ export const TOOL_PRESUPUESTO = {
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["empresa", "titulo", "cliente", "capitulos", "observaciones", "plazo"],
+    required: ["empresa", "titulo", "cliente", "capitulos", "observaciones", "plazo", "solo_stel"],
     properties: {
+      solo_stel: { type: "boolean", description: "true SOLO si piden un PRT (presupuesto de trabajo de STEL) de DOTICS: se crea únicamente en STEL, sin PDF ni correo de DAN. false para un presupuesto normal de DAN." },
       empresa: { type: "string", enum: ["DOTICS", "NANS"], description: "Empresa que emite el presupuesto. Pregunta al técnico si no está claro." },
       titulo: { type: "string", description: "Título breve del trabajo, ej. 'ITV ZAMUDIO - GUILLOTINA'." },
       cliente: {

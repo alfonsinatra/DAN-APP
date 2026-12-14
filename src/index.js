@@ -696,6 +696,18 @@ async function chat(request, env, user, ctx) {
           results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Herramienta desconocida" });
           continue;
         }
+        // «Crea un PRT»: solo en STEL, sin PDF ni correo de DAN
+        if (block.name === TOOL_PRESUPUESTO.name && block.input?.solo_stel) {
+          if (block.input.empresa !== "DOTICS" || !stelConfigurado(env)) {
+            results.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: "Solo se pueden crear PRT de DOTICS y STEL tiene que estar conectado. Ofrece hacer el presupuesto normal de DAN (solo_stel false)." });
+            continue;
+          }
+          const st = await crearEnStel(env, block.input, { numero: "STEL-" + Date.now().toString(36).toUpperCase(), tecnico: user });
+          registrarUso(uso, { usuarios: { [user]: { prt_stel: 1 } } });
+          results.push(st?.ok ? { type: "tool_result", tool_use_id: block.id, content: JSON.stringify({ creado_en_stel: st.referencia, total_con_iva: st.total_stel, cliente: st.cliente, nota: st.nota + " No se ha generado presupuesto de DAN (ni PDF ni correo)." }) }
+            : { type: "tool_result", tool_use_id: block.id, is_error: true, content: "No se pudo crear el PRT en STEL: " + (st?.motivo || "") });
+          continue;
+        }
         try {
           const out = block.name === TOOL_SUBCONTRATA.name
             ? await convertirSubcontrata(env, block.input, user)
