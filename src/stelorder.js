@@ -266,9 +266,9 @@ async function facturasPendientes(env, { cliente = "" }) {
 // ---------- Catálogo (productos y servicios) ----------
 
 async function catalogo(env) {
-  return cache(env, "stel:catalogo", TTL_CLIENTES, async () => {
+  return cache(env, "stel:catalogo2", TTL_CLIENTES, async () => {
     const [prod, serv] = await Promise.all([todos(env, "/products", { sort: "id:asc" }), todos(env, "/services", { sort: "id:asc" }, 2).catch(() => [])]);
-    const c = (x, tipo) => ({ t: tipo, r: x["full-reference"] || x.reference || "", n: x.name || "", d: String(x.description || "").slice(0, 160), pv: x["sales-price"], pc: x["purchase-price"], iva: x["primary-tax-percentage"], st: x["real-stock"], dto: x["discount-percentage"] || 0, cb: x.barcode || "" });
+    const c = (x, tipo) => ({ id: x.id, t: tipo, r: x["full-reference"] || x.reference || "", n: x.name || "", d: String(x.description || "").slice(0, 160), pv: x["sales-price"], pc: x["purchase-price"], iva: x["primary-tax-percentage"], st: x["real-stock"], dto: x["discount-percentage"] || 0, cb: x.barcode || "" });
     return [...prod.filter((x) => !x.deleted && !x.inactive).map((x) => c(x, "producto")), ...serv.filter((x) => !x.deleted && !x.inactive && x.name !== NOMBRE_ITEM).map((x) => c(x, "servicio"))];
   });
 }
@@ -430,15 +430,20 @@ export async function crearEnStel(env, input, { numero, tecnico, notaInterna = "
   if (env.STEL_CREAR === "0" || !stelConfigurado(env, input.empresa)) return null;
   try {
     const [item, cli] = await Promise.all([itemDAN(env), clienteParaPresupuesto(env, input.cliente)]);
+    // Partidas con referencia del catálogo (ej. DOT00000029): se usa ese artículo; si no, la partida genérica
+    const cat = await catalogo(env).catch(() => []);
+    const porRef = new Map(cat.filter((x) => x.r).map((x) => [norm(x.r).replace(/[\s.-]/g, ""), x]));
+    const delCatalogo = (ref) => (ref ? porRef.get(norm(ref).replace(/[\s.-]/g, "")) : null);
     const lineas = (conSecciones) => {
       const out = [];
       for (const cap of input.capitulos || []) {
         if (conSecciones && cap.nombre) out.push({ "line-type": "SECTION", "item-name": cap.nombre.slice(0, 250), "item-description": "" });
         for (const p of cap.partidas || []) {
           const d = String(p.descripcion || "").trim();
-          const nombre = (p.ref ? `${p.ref} ` : "") + d;
+          const art = delCatalogo(p.ref);
+          const nombre = d || art?.n || "";
           out.push({
-            "line-type": "ITEM", "item-id": item,
+            "line-type": "ITEM", "item-id": art ? art.id : item,
             "item-name": nombre.slice(0, 250), "item-description": nombre.length > 250 ? d : "",
             "item-base-price": p.precio == null ? 0 : r2(p.precio), units: Number(p.uds) || 1,
             "discount-percentage": Number(p.dto) || 0, "primary-tax-percentage": 21,
@@ -448,7 +453,7 @@ export async function crearEnStel(env, input, { numero, tecnico, notaInterna = "
       return out;
     };
     const pendientes = (input.capitulos || []).some((c) => (c.partidas || []).some((p) => p.precio == null));
-    const notas = [`Creado por DAN a petición de ${tecnico}. Nº DAN ${numero}. PENDIENTE DE REVISIÓN: no enviar al cliente sin revisar.`,
+    const notas = [`Creado por DAN a petición de ${tecnico}.${String(numero).startsWith("STEL-") ? "" : ` Nº DAN ${numero}.`} PENDIENTE DE REVISIÓN: no enviar al cliente sin revisar.`,
       pendientes ? "Hay partidas SIN PRECIO (puestas a 0 €): completar." : "", notaInterna, input.observaciones ? "Observaciones: " + input.observaciones : "", input.plazo ? "Plazo: " + input.plazo : ""].filter(Boolean).join("\n");
     const cuerpo = (conSecciones) => ({ "account-id": cli.id, title: String(input.titulo || "").slice(0, 250), "private-comments": notas, lines: lineas(conSecciones) });
     let p;
@@ -460,9 +465,17 @@ export async function crearEnStel(env, input, { numero, tecnico, notaInterna = "
       p = await paso("al crear el PRT (sin capítulos)", () => stel(env, "/workEstimates", { method: "POST", body: cuerpo(false) }));
     }
     if (env.DAN_KV) await env.DAN_KV.delete("stel:presupuestos").catch(() => {});
-    const ref = p?.["full-reference"] || p?.reference || "";
+    let ref = p?.["full-reference"] || p?.reference || "";
+    // Si STEL no devuelve la referencia al crear, se lee del documento
+    if (!ref && p?.id) {
+      const leido = await stel(env, `/workEstimates/${p.id}`).catch(() => null);
+      const o = Array.isArray(leido) ? leido[0] : leido;
+      ref = o?.["full-reference"] || o?.reference || "";
+      if (o?.["total-amount"] != null) p["total-amount"] = o["total-amount"];
+    }
+    const sinCat = (input.capitulos || []).flatMap((c) => c.partidas || []).filter((x) => x.ref && !delCatalogo(x.ref)).map((x) => x.ref);
     return { ok: true, id: p?.id, referencia: ref, cliente: cli.nombre, cliente_nuevo: cli.nuevo, total_stel: eur(p?.["total-amount"]),
-      nota: `Creado en STEL como presupuesto de trabajo ${ref}${cli.nuevo ? `; el cliente no existía y se ha dado de alta como cliente potencial` : ""}. Queda en STEL para revisión; nadie lo ha enviado al cliente.` };
+      nota: `Creado en STEL como presupuesto de trabajo ${ref}${cli.nuevo ? `; el cliente no existía y se ha dado de alta como cliente potencial` : ""}. Queda en STEL para revisión; nadie lo ha enviado al cliente.` + (sinCat.length ? ` Referencias que no están en el catálogo de STEL (van como partida genérica): ${sinCat.join(", ")}.` : "") };
   } catch (e) {
     console.error("STEL crear", e?.message);
     // Se guarda para reintentar en STEL sin volver a generar el PDF ni el correo
