@@ -272,23 +272,11 @@ export async function finalizarParte(env, body, tecnico) {
   if (fotos.length > 8) return { status: 400, error: "Máximo 8 fotos" };
   if (!firma?.png) return { status: 400, error: "Falta la firma del cliente" };
   const assa = esAssa(p);
-  let firmasTecnicos = [];
-  if (assa) {
-    // Firma de cada técnico: la guardada en DAN o la que se dibuja ahora (y se guarda para la próxima)
-    const nuevas = body.firmas_tecnicos || {};
-    // Se guarda si es la del propio usuario o si ese técnico aún no tenía (no se pisa la firma de otro)
-    for (const [nombre, png] of Object.entries(nuevas)) {
-      if (png && (nombre.toLowerCase() === String(tecnico).toLowerCase() || !(await leerFirmaTecnico(env, nombre)))) await guardarFirmaTecnico(env, nombre, png);
-    }
-    firmasTecnicos = await Promise.all(p.tecnicos.slice(0, 2).map(async (t) => nuevas[t] || (await leerFirmaTecnico(env, t))));
-    if (!firmasTecnicos[0]) return { status: 400, error: `Falta la firma de ${p.tecnicos[0]}` };
-  }
-
   const numero = await siguienteNumeroParte(env, p.empresa, assa);
   const now = new Date();
   const fecha = now.toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const pdf = assa
-    ? await generarParteAssaPDF({ parte: p, numero, fecha, fotos, firma: { ...firma, fecha }, firmasTecnicos, sello: body.sello || null })
+    ? await generarParteAssaPDF({ parte: p, numero, fecha, fotos, firma: { ...firma, fecha }, sello: body.sello || null })
     : await generarPartePDF({ parte: p, numero, fecha, fotos, firma: { ...firma, fecha } });
 
   const pdfB64 = toB64(pdf);
@@ -323,15 +311,3 @@ ${drive.ok ? `<p>Guardado en Drive: <a href="${esc(drive.url)}">${esc(drive.url)
   return { status: 200, numero, correo, drive: drive.ok ? drive.url : null, pdf: pdfB64, registro };
 }
 
-// ---------- Firma guardada de cada técnico (partes de ASSA ABLOY) ----------
-const claveFirma = (nombre) => `firma-tecnico:${String(nombre || "").trim().toLowerCase()}`;
-export async function leerFirmaTecnico(env, nombre) {
-  if (!env.DAN_KV || !String(nombre || "").trim()) return null;
-  return await env.DAN_KV.get(claveFirma(nombre));
-}
-export async function guardarFirmaTecnico(env, nombre, png) {
-  if (!env.DAN_KV || !String(nombre || "").trim()) return;
-  const b = String(png || "").replace(/^data:[^,]+,/, "");
-  if (!b || b.length > 400000) return;
-  await env.DAN_KV.put(claveFirma(nombre), b);
-}

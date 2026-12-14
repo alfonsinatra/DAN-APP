@@ -5,7 +5,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
 import { TOOL_PRESUPUESTO, crearPresupuesto } from "./presupuesto.js";
-import { TOOL_PARTE, prepararParte, finalizarParte, leerFirmaTecnico, guardarFirmaTecnico } from "./parte.js";
+import { TOOL_PARTE, prepararParte, finalizarParte } from "./parte.js";
 import { TOOL_SUBCONTRATA, convertirSubcontrata } from "./subcontrata.js";
 import { TOOL_AGENDA, consultarAgenda, agendaHoy } from "./agenda.js";
 import { TOOL_RECORDATORIOS, gestionarRecordatorios, recordatoriosHoy, marcarHecho } from "./recordatorios.js";
@@ -341,17 +341,6 @@ export default {
       if (url.pathname === "/api/ubicacion" && request.method === "POST") {
         const out = await recibirUbicacion(request, env, user);
         return json(out.body, out.status);
-      }
-      if (url.pathname === "/api/firma-tecnico") {
-        // Firma guardada de un técnico (para los partes de ASSA ABLOY). Cada uno solo puede cambiar la suya.
-        const b = await request.json().catch(() => ({}));
-        const nombre = String(b.nombre || user).trim();
-        if (b.png !== undefined) {
-          if (nombre.toLowerCase() !== String(user).toLowerCase()) return json({ error: "Solo puedes cambiar tu propia firma" }, 403);
-          await guardarFirmaTecnico(env, nombre, b.png);
-          return json({ ok: true });
-        }
-        return json({ png: await leerFirmaTecnico(env, nombre) });
       }
       if (url.pathname === "/api/parte" && request.method === "POST") {
         const out = await finalizarParte(env, await request.json().catch(() => null), user);

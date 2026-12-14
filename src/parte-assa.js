@@ -32,7 +32,7 @@ function encajar(pg, img, x, y, maxW, maxH) {
 }
 
 // Posiciones en puntos medidas desde ARRIBA de la página (H - top = y de pdf-lib)
-export async function generarParteAssaPDF({ parte, numero, fecha, fotos, firma, firmasTecnicos = [], sello }) {
+export async function generarParteAssaPDF({ parte, numero, fecha, fotos, firma, sello }) {
   const doc = await PDFDocument.load(b64bytes(PLANTILLA_ASSA_ABLOY));
   doc.setTitle(`Parte de servicio posventa ASSA ABLOY ${numero}`);
   doc.setCreator("D.A.N.");
@@ -99,14 +99,6 @@ export async function generarParteAssaPDF({ parte, numero, fecha, fotos, firma, 
     const [nombre, top] = filasTec[i];
     if (!nombre) continue;
     v(nombre, 392, top, 9.5, 80);
-    const firmaT = firmasTecnicos[i];
-    if (firmaT) {
-      const img = await imagen(doc, firmaT);
-      if (img) {
-        const x0 = Math.min(392 + F.widthOfTextAtSize(clean(nombre), 9.5) + 6, 480);
-        encajar(pg, img, x0, H - top - 6, 536 - x0, 17);
-      }
-    }
   }
 
   // Observaciones del técnico
