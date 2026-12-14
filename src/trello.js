@@ -92,8 +92,8 @@ function resumen(card, listas) {
   const tel = ((c.telefono || "").match(/\+?\d[\d\s.-]{7,}\d/) || [""])[0].replace(/[\s.-]/g, "");
   return {
     id: card.id, titulo: String(card.name || "").replace(PREFIJO_TEC, ""), cliente: (c.cliente || "").slice(0, 120), telefono: tel, direccion: (c.direccion || "").slice(0, 200),
-    descripcion: (c.descripcion || "").slice(0, 300) || (Object.keys(c).length ? "" : String(card.desc || "").replace(/\s+/g, " ").slice(0, 200)),
-    equipo: (c.equipo || "").slice(0, 100), contrato: (c.contrato || "").slice(0, 60),
+    descripcion: (c.descripcion || "").slice(0, 600) || (Object.keys(c).length ? "" : String(card.desc || "").replace(/\s+/g, " ").slice(0, 400)),
+    equipo: (c.equipo || "").slice(0, 100), contrato: (c.contrato || "").slice(0, 60), otra: (c.otra || "").slice(0, 300),
     creada: creada(card.id), url: card.shortUrl, lista: listas.find((l) => l.id === card.idList)?.nombre || "",
     etiquetas: (card.labels || []).map((l) => l.name).filter(Boolean),
     urgente: /URGENTE/i.test(card.name || "") || (card.labels || []).some((l) => /URGENTE/i.test(l.name || "")),
@@ -106,9 +106,11 @@ export async function averiasPendientes(env) {
   if (!trelloConfigurado(env)) return { ok: false, motivo: "Trello no está conectado (faltan TRELLO_KEY y TRELLO_TOKEN en Cloudflare)." };
   const e = await estructura(env);
   if (!e.ok) return e;
-  const cards = (await Promise.all(e.pendientes.map((l) => t(env, `/lists/${l.id}/cards`, { params: { fields: "name,desc,idList,shortUrl,labels,idMembers" } })))).flat();
+  const cards = (await Promise.all(e.pendientes.map((l) => t(env, `/lists/${l.id}/cards`, { params: { fields: "name,desc,idList,shortUrl,labels,idMembers", members: "true", member_fields: "fullName,username" } })))).flat();
+  const porUsu = Object.fromEntries(lista(env.TRELLO_MIEMBROS, []).map((p) => p.split(/[:=]/).map((x) => x.trim())).map(([n, u]) => [String(u || "").toLowerCase(), n]));
+  const asignados = (c) => (c.members || []).map((m) => porUsu[String(m.username || "").toLowerCase()] || String(m.fullName || m.username || "").split(" ")[0]).filter(Boolean).join(", ");
   const tomadas = env.DAN_KV ? await Promise.all(cards.map((c) => env.DAN_KV.get(`averia:tomada:${c.id}`).catch(() => null))) : [];
-  const averias = cards.map((c, i) => (esPlantilla(c) ? null : { ...resumen(c, e.pendientes), tomada_por: tomadas[i] || "" })).filter((a) => a && !a.tomada_por)
+  const averias = cards.map((c, i) => (esPlantilla(c) ? null : { ...resumen(c, e.pendientes), tomada_por: tomadas[i] || "", asignados: asignados(c) })).filter((a) => a && !a.tomada_por)
     .sort((a, b) => (a.creada < b.creada ? 1 : -1));
   // En curso: quién va a cada una (para que todos lo vean)
   let en_curso = [];
@@ -156,6 +158,42 @@ export async function aceptarAveria(env, id, user, minutos) {
   if (env.DAN_KV) await env.DAN_KV.put(`averia:activa:${norm(user)}`, JSON.stringify({ ...a, aceptada: new Date().toISOString() }), { expirationTtl: TTL_ACTIVA });
   await registrarAveria(env, "aceptada", a, user).catch(() => {});
   return { resultado: { ...a, asignada_a: user, movida_a: e.en_curso?.nombre || "", avisos } };
+}
+
+// Vincular una avería de Trello al parte que se va a hacer (sin «voy de camino»): queda como avería en curso
+// del técnico para que DAN rellene el parte con sus datos y, al enviarlo, la mueva a RESUELTAS.
+export async function vincularAveria(env, id, user) {
+  if (!trelloConfigurado(env)) return { error: "Trello no está conectado." };
+  if (!/^[a-f0-9]{24}$/.test(String(id || ""))) return { error: "Avería no válida." };
+  const e = await estructura(env);
+  if (!e.ok) return { error: e.motivo };
+  const ya = env.DAN_KV ? await env.DAN_KV.get(`averia:tomada:${id}`) : null;
+  if (ya && norm(ya) !== norm(user)) return { error: `Esa avería la tiene ${ya} en DAN.` };
+  const card = await t(env, `/cards/${id}`, { params: { fields: "name,desc,idList,shortUrl,labels,idMembers" } });
+  const a = resumen(card, e.pendientes.concat(e.en_curso ? [e.en_curso] : []));
+  if (env.DAN_KV) {
+    await env.DAN_KV.put(`averia:tomada:${id}`, user, { expirationTtl: 60 * 60 * 24 * 30 });
+    await env.DAN_KV.put(`averia:activa:${norm(user)}`, JSON.stringify({ ...a, aceptada: new Date().toISOString(), vinculada_en_parte: true }), { expirationTtl: TTL_ACTIVA });
+  }
+  return { resultado: a };
+}
+
+// Datos del parte que se pueden sacar ya de la tarjeta (sobre todo para los partes de ASSA ABLOY)
+export function datosParteDesdeAveria(a) {
+  if (!a) return null;
+  const todo = `${a.titulo || ""} ${a.cliente || ""}`;
+  const assa = /ASSA\s*ABLOY/i.test(todo);
+  const eq = String(a.equipo || "");
+  const ref = (eq.match(/(?:^|[\s\-–])(\d[\d.\/-]{4,}\d)\s*$/) || [])[1] || "";
+  const textoNum = `${a.otra || ""} ${a.descripcion || ""}`;
+  const num = (textoNum.match(/(?:orden|aviso|n[ºo°.]*\s*(?:de\s*)?parte|pedido)[^0-9]{0,45}(\d{6,})/i) || [])[1] || "";
+  return {
+    plantilla: assa ? "ASSA ABLOY" : "propia",
+    ref_equipo: ref,
+    equipo: ref ? eq.replace(ref, "").replace(/[\s\-–]+$/, "").trim() : eq,
+    numero_referencia: num,
+    tipo_numero: num ? "Aviso" : "",
+  };
 }
 
 // Registro mensual de averías para las estadísticas del administrador: creada, aceptada, resuelta, anulada, devuelta

@@ -20,7 +20,7 @@ import { crearEncuesta, paginaEncuesta, redirigirResena, resumenEncuestas } from
 import { TOOL_MANUAL, manualesTool } from "./manuales.js";
 import { copiaSeguridad } from "./backup.js";
 import { anularAveria, resumenAverias } from "./trello.js";
-import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
+import { TOOL_AVERIAS, averiasTool, averiasPendientes, aceptarAveria, vincularAveria, datosParteDesdeAveria, soltarAveria, averiaActiva, cerrarConParte, averiasNuevas, tituloAviso, textoDeCamino, trelloConfigurado, estructura } from "./trello.js";
 import { clavePublica, altaPush, enviarPush } from "./push.js";
 import { leadsNuevos, listaLeads, cambiarEstadoLead, statsCarolina, importarHistorico, esEquipoCarolina, avisosLeads, TOOL_CAROLINA, carolinaTool } from "./leads.js";
 import { TOOL_CORREO, correoTool, correoConfigurado, cuentas as cuentasCorreo, urlConectar, callbackMs, desconectar, avisosCorreo, enviarBorrador, descartarBorrador } from "./correo.js";
@@ -151,6 +151,11 @@ export default {
       if (url.pathname === "/api/averias") {
         const [p, activa] = await Promise.all([averiasPendientes(env).catch((e) => ({ ok: false, motivo: e.message })), averiaActiva(env, user)]);
         return json({ ...p, activa });
+      }
+      if (url.pathname === "/api/averias/vincular" && request.method === "POST") {
+        const b = await request.json().catch(() => ({}));
+        const out = await vincularAveria(env, b.id, user).catch((e) => ({ error: e.message }));
+        return out.error ? json({ error: out.error }, 409) : json(out.resultado);
       }
       if (url.pathname === "/api/averias/aceptar" && request.method === "POST") {
         const b = await request.json().catch(() => ({}));
@@ -483,7 +488,10 @@ async function chat(request, env, user, ctx) {
   const fechaTxt = ahora.toLocaleDateString("es-ES", { timeZone: "Europe/Madrid", weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" });
   const horaTxt = ahora.toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false });
   const dinamico = `Estás hablando con el técnico ${user}. Hoy es ${fechaTxt}; son las ${horaTxt} y pico (Madrid).` +
-    (activa ? `\n\nAvería en curso de este técnico (aceptada desde Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, descripcion: activa.descripcion })}. Si pide hacer el parte, usa estos datos (cliente, dirección, teléfono, avería) y pregunta solo lo que falte.` : "") + instruccionIdioma(idiomaU);
+    (activa ? `\n\nAvería en curso de este técnico (de Trello): ${JSON.stringify({ titulo: activa.titulo, cliente: activa.cliente, telefono: activa.telefono, direccion: activa.direccion, equipo: activa.equipo, descripcion: activa.descripcion, otra_informacion: activa.otra, contrato: activa.contrato, urgente: activa.urgente })}. ` +
+      `Datos del parte ya sacados de la tarjeta: ${JSON.stringify(datosParteDesdeAveria(activa))}. ` +
+      `Si pide hacer el parte, NO preguntes la empresa: usa esa plantilla y rellena con estos datos (cliente, dirección, teléfono, equipo, ref. equipo, n.º de aviso, avería) sin volver a preguntarlos; pregunta solo lo que falte (en ASSA ABLOY: qué se ha hecho, estado del producto, elevador, técnicos, horas y desplazamiento). ` +
+      `Si la tarjeta es de ASSA ABLOY, en el parte el cliente es el sitio donde está la puerta (p. ej. de «OBRAMAT LEGANES»: cliente OBRAMAT, localidad Leganés), no ASSA ABLOY; la dirección exacta pregúntala solo si no se deduce.` : "") + instruccionIdioma(idiomaU);
   const system = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: dinamico }];
   const tools = [
     { type: "web_search_20260318", name: "web_search", max_uses: 4, user_location: { type: "approximate", country: "ES", timezone: "Europe/Madrid" } },
