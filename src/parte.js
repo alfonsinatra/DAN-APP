@@ -1,3 +1,4 @@
+import { copiaDocumentos } from "./correo.js";
 import { enviarEmail, hayCorreo } from "./correo.js";
 // Partes de trabajo: DAN rellena los campos (herramienta), la app añade fotos y firma,
 // y aquí se genera el PDF y se envía por correo a revisión.
@@ -262,6 +263,8 @@ Tipo: ${esc(p.tipo_servicio)} · Estado: <b>${esc(p.estado)}</b><br>Técnicos: $
 <p>Firmado por el cliente: ${esc(firma.nombre || "(sin nombre)")} · ${esc(fecha)}. Fotos: ${fotos.length}. PDF adjunto.</p>
 ${drive.ok ? `<p>Guardado en Drive: <a href="${esc(drive.url)}">${esc(drive.url)}</a></p>` : ""}`;
     const r = await enviarEmail(env, {
+      microsoft: true,
+      cc: copiaDocumentos(env).filter((c) => !to.map((x) => String(x).toLowerCase()).includes(c.toLowerCase())),
         from: env.MAIL_FROM || "DAN <onboarding@resend.dev>",
         to,
         subject: `[PARTE] ${numero} · ${p.cliente} · ${p.estado}`,

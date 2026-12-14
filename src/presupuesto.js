@@ -1,3 +1,4 @@
+import { copiaDocumentos } from "./correo.js";
 import { enviarEmail, hayCorreo } from "./correo.js";
 // Presupuestos: cálculo (siempre en código, en céntimos), PDF y envío a revisión por correo.
 import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
@@ -537,6 +538,8 @@ export async function enviarRevision(env, { numero, empresa, input, calc, pdfByt
 ${calc.pendientes ? `<p style="color:#c00"><b>Atención: faltan ${calc.pendientes} precio(s). El total es provisional.</b></p>` : ""}
 ${driveUrl ? `<p>Guardado en Drive: <a href="${esc(driveUrl)}">${esc(driveUrl)}</a></p>` : ""}${extra?.html || ""}`;
   const r = await enviarEmail(env, {
+      microsoft: true,
+      cc: copiaDocumentos(env).filter((c) => !to.map((x) => String(x).toLowerCase()).includes(c.toLowerCase())),
       from: env.MAIL_FROM || "DAN <onboarding@resend.dev>",
       to,
       subject: `[REVISIÓN] ${extra?.asunto || "Presupuesto"} ${numero} · ${empresa} · ${input.cliente?.nombre || "cliente pendiente"}`,

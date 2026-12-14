@@ -261,6 +261,8 @@ async function graphPost(env, user, cuenta, path, body) {
 
 // Misma forma que el cuerpo de Resend: { from, to, subject, html, attachments: [{ filename, content(base64) }] }.
 // Devuelve algo parecido a una respuesta de fetch ({ ok, status, text() }).
+// Copia de presupuestos y partes (regla de Alfonso, 2026-12-14): var COPIA_DOCUMENTOS, por defecto info@dotics.es
+export const copiaDocumentos = (env) => String(env.COPIA_DOCUMENTOS ?? "info@dotics.es").split(/[,;\s]+/).map((x) => x.trim()).filter((x) => /@/.test(x));
 export async function enviarEmail(env, m) {
   // microsoft: true -> usa el correo de Microsoft conectado aunque no esté CORREO_SISTEMA (envíos internos autorizados)
   const { microsoft, ...resto } = m; m = resto;
@@ -269,7 +271,7 @@ export async function enviarEmail(env, m) {
       const s = await cuentaSistema(env);
       if (!s) throw new Error("no hay correo de Microsoft conectado");
       const mensaje = {
-          subject: m.subject, body: { contentType: "HTML", content: m.html || "" }, toRecipients: destinatarios(m.to),
+          subject: m.subject, body: { contentType: "HTML", content: m.html || "" }, toRecipients: destinatarios(m.to), ...(m.cc && destinatarios(m.cc).length ? { ccRecipients: destinatarios(m.cc) } : {}),
           attachments: (m.attachments || []).map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.filename, contentType: /\.pdf$/i.test(a.filename) ? "application/pdf" : "application/octet-stream", contentBytes: a.content })),
       };
       // Con alias: primero como el alias; si Exchange no lo permite, desde la cuenta principal
@@ -283,6 +285,8 @@ export async function enviarEmail(env, m) {
     }
   }
   if (!env.RESEND_API_KEY) return { ok: false, status: 0, text: async () => "Correo no configurado" };
+  // Con el remitente de pruebas de Resend solo se puede escribir al dueño de la cuenta: la copia se quita para no perder el correo
+  if (/resend\.dev/i.test(m.from || env.MAIL_FROM || "onboarding@resend.dev")) { const { cc, ...sinCopia } = m; m = sinCopia; }
   return fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify({ from: env.MAIL_FROM || "DAN <onboarding@resend.dev>", ...m }) });
 }
 
