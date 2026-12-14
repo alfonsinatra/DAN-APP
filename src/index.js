@@ -643,7 +643,7 @@ async function chat(request, env, user, ctx) {
           continue;
         }
         if (block.name === TOOL_STELORDER.name) {
-          const out = await stelorderTool(env, block.input, { admin: esAdmin(env, user) });
+          const out = await stelorderTool(env, block.input, { admin: esAdmin(env, user), usuario: user });
           results.push(out.error ? { type: "tool_result", tool_use_id: block.id, is_error: true, content: out.error } : { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.resultado) });
           continue;
         }
