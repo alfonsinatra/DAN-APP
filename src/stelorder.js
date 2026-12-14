@@ -2,7 +2,7 @@
 // Secreto en Cloudflare: STEL_APIKEY_DOTICS (STEL → Funcionalidades → API → Nuevo). NANS de momento no.
 // Variables opcionales:
 //   STEL_CREAR="0"   no crear en STEL los presupuestos de DAN (solo consultar)
-//   STEL_ITEM_ID     id del servicio de STEL que se usa en las líneas (si no, DAN usa/crea el servicio de referencia "DAN")
+//   STEL_ITEM_ID     id del servicio de STEL que se usa en las líneas (si no, DAN usa/crea el servicio «Partida DAN»)
 // Docs: https://app.stelorder.com/app/indexapi.html. Plan Business: 60 peticiones/min y 1000/día,
 // por eso las listas se guardan en KV un rato y la búsqueda de texto se hace aquí (la API solo filtra por igualdad).
 
@@ -29,6 +29,11 @@ async function stel(env, path, { method = "GET", params, body } = {}) {
     throw new Error(`STEL respondió ${r.status}: ${txt.slice(0, 200)}`);
   }
   try { return JSON.parse(txt); } catch { return txt; }
+}
+
+// Para saber en qué paso falla STEL
+async function paso(nombre, fn) {
+  try { return await fn(); } catch (e) { throw new Error(`STEL falló ${nombre}: ${e.message}`); }
 }
 
 async function cache(env, clave, ttl, cargar) {
@@ -264,7 +269,7 @@ async function catalogo(env) {
   return cache(env, "stel:catalogo", TTL_CLIENTES, async () => {
     const [prod, serv] = await Promise.all([todos(env, "/products", { sort: "id:asc" }), todos(env, "/services", { sort: "id:asc" }, 2).catch(() => [])]);
     const c = (x, tipo) => ({ t: tipo, r: x["full-reference"] || x.reference || "", n: x.name || "", d: String(x.description || "").slice(0, 160), pv: x["sales-price"], pc: x["purchase-price"], iva: x["primary-tax-percentage"], st: x["real-stock"], dto: x["discount-percentage"] || 0, cb: x.barcode || "" });
-    return [...prod.filter((x) => !x.deleted && !x.inactive).map((x) => c(x, "producto")), ...serv.filter((x) => !x.deleted && !x.inactive && x.reference !== "DAN").map((x) => c(x, "servicio"))];
+    return [...prod.filter((x) => !x.deleted && !x.inactive).map((x) => c(x, "producto")), ...serv.filter((x) => !x.deleted && !x.inactive && x.name !== NOMBRE_ITEM).map((x) => c(x, "servicio"))];
   });
 }
 
@@ -339,17 +344,19 @@ export const TOOL_STELORDER = {
     "facturas_pendientes: facturas sin cobrar de un cliente (cliente = nombre o CIF). " +
     "catalogo: precio de venta y stock de un producto o servicio del catálogo (texto = marca, modelo o referencia, ej. 'FAAC 391'). " +
     "convertir: pasa un documento al siguiente paso en STEL (PRT → PDT, PDT → ABT; facturas no) copiando sus líneas y enlazándolo; úsalo SOLO después de que el usuario lo confirme expresamente. " +
+    "reintentar: vuelve a crear en STEL un presupuesto de DAN que falló al pasar a STEL (numero = número DAN, ej. DAN-DOT-0010), sin generar otro PDF ni otro correo. " +
     "El resto de acciones son de solo lectura.",
   input_schema: {
     type: "object",
     properties: {
-      accion: { type: "string", enum: ["buscar_presupuestos", "ver_documento", "buscar_documentos", "buscar_clientes", "facturas_pendientes", "catalogo", "convertir"] },
+      accion: { type: "string", enum: ["buscar_presupuestos", "ver_documento", "buscar_documentos", "buscar_clientes", "facturas_pendientes", "catalogo", "convertir", "reintentar"] },
       texto: { type: "string", description: "Palabras a buscar (título, referencia, partidas; o nombre/CIF/teléfono del cliente en buscar_clientes)." },
       cliente: { type: "string", description: "buscar_presupuestos, buscar_documentos y facturas_pendientes: nombre (o parte) o CIF del cliente." },
       estado: { type: "string", description: "buscar_presupuestos: estado en STEL (ej. Pendiente, Aceptado). Opcional." },
       id: { type: "integer", description: "ver_documento: id devuelto por la búsqueda." },
       tipo: { type: "string", enum: ["trabajo", "venta", "pedido", "albaran", "factura"], description: "ver_documento: tipo devuelto por la búsqueda. buscar_documentos: pedido, albaran o factura." },
       referencia: { type: "string", description: "ver_documento y convertir: referencia (PRT/PDT/ABT/FAC + número) si no hay id." },
+      numero: { type: "string", description: "reintentar: número DAN del presupuesto (ej. DAN-DOT-0010)." },
       destino: { type: "string", enum: ["pedido", "albaran", "factura"], description: "convertir: documento que se crea (por defecto el siguiente paso)." },
     },
     required: ["accion"],
@@ -363,6 +370,7 @@ export async function stelorderTool(env, input = {}, { admin = false, usuario = 
     if (input.accion === "ver_presupuesto" || input.accion === "ver_documento") { const r = await verDocumento(env, input); return r.error ? r : { resultado: r }; }
     if (input.accion === "buscar_documentos") return await buscarDocumentos(env, input);
     if (input.accion === "convertir") return await convertirDoc(env, input, usuario);
+    if (input.accion === "reintentar") return await reintentar(env, input, usuario);
     if (input.accion === "buscar_clientes") return { resultado: await buscarClientes(env, input) };
     if (input.accion === "facturas_pendientes") return await facturasPendientes(env, input);
     if (input.accion === "catalogo") return await buscarCatalogo(env, input, { admin });
@@ -374,19 +382,21 @@ export async function stelorderTool(env, input = {}, { admin = false, usuario = 
 
 // ---------- Crear en STEL el presupuesto que ha hecho DAN ----------
 
-// Servicio genérico para las líneas (STEL exige un artículo en cada línea; nombre, descripción y precio se ponen en la línea)
+// Servicio genérico para las líneas (STEL exige un artículo en cada línea; nombre, descripción y precio se ponen en la línea).
+// Sin referencia propia: STEL la pone con su serie (una referencia inventada da "formato no válido").
+const NOMBRE_ITEM = "Partida DAN";
 async function itemDAN(env) {
   if (env.STEL_ITEM_ID) return Number(env.STEL_ITEM_ID);
-  const k = "stel:item_dan";
+  const k = "stel:item_dan2";
   const c = env.DAN_KV ? await env.DAN_KV.get(k).catch(() => null) : null;
   if (c) return Number(c);
-  const r = await stel(env, "/services", { params: { reference: "DAN" } });
+  const r = await stel(env, "/services", { params: { name: NOMBRE_ITEM } }).catch(() => []);
   let id = Array.isArray(r) ? r.find((s) => !s.deleted)?.id : null;
   if (!id) {
-    const nuevo = await stel(env, "/services", { method: "POST", body: { reference: "DAN", name: "Partida DAN", description: "", "private-comments": "Servicio genérico que usa DAN para las líneas de sus presupuestos. No borrar.", "sales-price": 0, "primary-tax-percentage": 21 } });
+    const nuevo = await paso("al crear el servicio «Partida DAN»", () => stel(env, "/services", { method: "POST", body: { name: NOMBRE_ITEM, description: "", "private-comments": "Servicio genérico que usa DAN para las líneas de sus presupuestos. No borrar.", "sales-price": 0, "primary-tax-percentage": 21 } }));
     id = nuevo?.id;
   }
-  if (!id) throw new Error("No he podido encontrar ni crear el servicio genérico «DAN» en STEL.");
+  if (!id) throw new Error("No he podido encontrar ni crear el servicio genérico «Partida DAN» en STEL.");
   if (env.DAN_KV) await env.DAN_KV.put(k, String(id)).catch(() => {});
   return id;
 }
@@ -409,7 +419,7 @@ async function clienteParaPresupuesto(env, c = {}) {
     comments: "Dado de alta por DAN al crear un presupuesto. Revisar datos.",
     ...(c.direccion || cp || pob ? { "main-address": { "address-data": c.direccion || null, "postal-code": cp, "city-town": pob, "country-code": "ES" } } : {}),
   };
-  const nuevo = await stel(env, "/potentialClients", { method: "POST", body });
+  const nuevo = await paso("al dar de alta el cliente potencial", () => stel(env, "/potentialClients", { method: "POST", body }));
   if (env.DAN_KV) await env.DAN_KV.delete("stel:clientes").catch(() => {});
   return { id: nuevo.id, nombre: c.nombre, nuevo: true };
 }
@@ -443,11 +453,11 @@ export async function crearEnStel(env, input, { numero, tecnico, notaInterna = "
     const cuerpo = (conSecciones) => ({ "account-id": cli.id, title: String(input.titulo || "").slice(0, 250), "private-comments": notas, lines: lineas(conSecciones) });
     let p;
     try {
-      p = await stel(env, "/workEstimates", { method: "POST", body: cuerpo(true) });
+      p = await paso("al crear el PRT", () => stel(env, "/workEstimates", { method: "POST", body: cuerpo(true) }));
     } catch (e) {
       // Por si STEL no acepta las líneas de capítulo: se repite sin ellas
       if (!(input.capitulos || []).some((c) => c.nombre)) throw e;
-      p = await stel(env, "/workEstimates", { method: "POST", body: cuerpo(false) });
+      p = await paso("al crear el PRT (sin capítulos)", () => stel(env, "/workEstimates", { method: "POST", body: cuerpo(false) }));
     }
     if (env.DAN_KV) await env.DAN_KV.delete("stel:presupuestos").catch(() => {});
     const ref = p?.["full-reference"] || p?.reference || "";
@@ -455,6 +465,17 @@ export async function crearEnStel(env, input, { numero, tecnico, notaInterna = "
       nota: `Creado en STEL como presupuesto de trabajo ${ref}${cli.nuevo ? `; el cliente no existía y se ha dado de alta como cliente potencial` : ""}. Queda en STEL para revisión; nadie lo ha enviado al cliente.` };
   } catch (e) {
     console.error("STEL crear", e?.message);
-    return { ok: false, motivo: e.message || "error desconocido" };
+    // Se guarda para reintentar en STEL sin volver a generar el PDF ni el correo
+    if (env.DAN_KV) await env.DAN_KV.put("stel:pend:" + numero, JSON.stringify({ input, tecnico, notaInterna }), { expirationTtl: 30 * 86400 }).catch(() => {});
+    return { ok: false, motivo: (e.message || "error desconocido") + ` Se puede reintentar solo en STEL (acción reintentar con el número ${numero}); NO vuelvas a generar el presupuesto.` };
   }
+}
+
+async function reintentar(env, { numero = "" }, usuario) {
+  const n = String(numero).trim().toUpperCase();
+  const g = env.DAN_KV ? await env.DAN_KV.get("stel:pend:" + n, "json").catch(() => null) : null;
+  if (!g) return { error: `No tengo pendiente de pasar a STEL el presupuesto ${n} (o ya se creó). Dime el número DAN exacto, ej. DAN-DOT-0010.` };
+  const r = await crearEnStel(env, g.input, { numero: n, tecnico: g.tecnico || usuario, notaInterna: g.notaInterna || "" });
+  if (r?.ok && env.DAN_KV) await env.DAN_KV.delete("stel:pend:" + n).catch(() => {});
+  return r?.ok ? { resultado: r } : { error: "STEL ha vuelto a fallar: " + (r?.motivo || "") };
 }
