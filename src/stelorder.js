@@ -167,7 +167,8 @@ function variantesRef(ref) {
   return [...out];
 }
 
-async function verDocumento(env, { id, tipo = "", referencia = "" }) {
+// Documento crudo de STEL por id+tipo o por referencia
+async function obtenerDoc(env, { id, tipo = "", referencia = "" }) {
   if (!id && referencia) {
     const tipos = tipo && TIPOS[tipo] ? [tipo] : tipoDeSerie(referencia) ? [tipoDeSerie(referencia)] : ["trabajo", "venta", "pedido", "albaran", "factura"];
     for (const t of tipos) {
@@ -185,6 +186,13 @@ async function verDocumento(env, { id, tipo = "", referencia = "" }) {
   const crudo = await stel(env, `${TIPOS[tipo].ruta}/${id}`);
   const obj = Array.isArray(crudo) ? crudo[0] : crudo;
   if (!obj || typeof obj !== "object" || !obj.id) return { error: "STEL no ha devuelto ese documento." };
+  return { obj, tipo };
+}
+
+async function verDocumento(env, args) {
+  const d = await obtenerDoc(env, args);
+  if (d.error) return d;
+  const { obj, tipo } = d;
   const p = presCompacto(obj, tipo);
   const [cli, est] = await Promise.all([clientes(env).catch(() => []), estados(env)]);
   const c = cli.find((x) => x.id === p.cliente_id);
@@ -271,6 +279,52 @@ async function buscarCatalogo(env, { texto = "" }, { admin = false } = {}) {
   } };
 }
 
+
+// ---------- Convertir: PRT → PDT → ABT → FAC (factura solo en borrador y solo si STEL_FACTURAS="borrador") ----------
+
+const SIGUIENTE = { trabajo: "pedido", pedido: "albaran", albaran: "factura" };
+
+async function convertirDoc(env, { id, tipo = "", referencia = "", destino = "" }, tecnico) {
+  const d = await obtenerDoc(env, { id, tipo, referencia });
+  if (d.error) return d;
+  const { obj } = d;
+  const origen = d.tipo;
+  destino = destino || SIGUIENTE[origen];
+  if (SIGUIENTE[origen] !== destino) return { error: `Solo se puede pasar de PRT a PDT, de PDT a ABT y de ABT a FAC. ${obj["full-reference"] || ""} es un ${TIPOS[origen].nombre}.` };
+  if (destino === "factura" && env.STEL_FACTURAS !== "borrador") return { error: "DAN no crea facturas: la factura se hace en STEL desde el albarán." };
+  const refOrigen = obj["full-reference"] || obj.reference || "";
+  const marca = `stel:conv:${origen}:${obj.id}`;
+  const previa = env.DAN_KV ? await env.DAN_KV.get(marca).catch(() => null) : null;
+  if (previa) return { error: `${refOrigen} ya se convirtió con DAN en ${previa}. No lo duplico; si hace falta otro, hazlo en STEL.` };
+  const lines = [];
+  for (const l of obj.lines || []) {
+    if (l.deleted || l["line-type"] === "DOCUMENT") continue;
+    if (l["line-type"] === "SECTION") { lines.push({ "line-type": "SECTION", "item-name": l["item-name"] || "", "item-description": l["item-description"] || "" }); continue; }
+    if (!l["item-id"]) continue;
+    lines.push({ "line-type": "ITEM", "item-id": l["item-id"], "item-name": l["item-name"] || "", "item-description": l["item-description"] || "",
+      "item-base-price": l["item-base-price"] ?? 0, units: l.units ?? 1, "discount-percentage": l["discount-percentage"] || 0,
+      ...(l["primary-tax-percentage"] != null ? { "primary-tax-percentage": l["primary-tax-percentage"] } : {}) });
+  }
+  if (!lines.some((l) => l["line-type"] === "ITEM")) return { error: `${refOrigen} no tiene líneas que pasar.` };
+  const body = { "account-id": obj["account-id"], title: obj.title || "", "parent-document-id": obj.id,
+    "private-comments": `Generado por DAN desde ${refOrigen} a petición de ${tecnico}.`, lines };
+  if (destino === "factura") {
+    const est = await stel(env, "/documentStates", { params: { limit: 500 } }).catch(() => []);
+    const borr = (Array.isArray(est) ? est : []).find((e) => /borrador|draft/i.test(e.name || ""));
+    if (!borr) return { error: "No encuentro el estado Borrador de facturas en STEL; no creo la factura." };
+    body["document-state-id"] = borr.id;
+    body["private-comments"] += " BORRADOR: revisar y emitir en STEL (DAN no emite ni envía a Verifactu).";
+  }
+  const nuevo = await stel(env, TIPOS[destino].ruta, { method: "POST", body });
+  const ref = nuevo?.["full-reference"] || nuevo?.reference || `id ${nuevo?.id}`;
+  if (env.DAN_KV) {
+    await env.DAN_KV.put(marca, ref).catch(() => {});
+    await env.DAN_KV.delete("stel:docs:" + destino).catch(() => {});
+  }
+  return { resultado: { creado: ref, tipo: TIPOS[destino].nombre, desde: refOrigen, total_con_iva: eur(nuevo?.["total-amount"]),
+    nota: destino === "factura" ? "Factura creada en BORRADOR en STEL. No está emitida ni enviada: hay que revisarla y emitirla en STEL." : `Creado en STEL enlazado a ${refOrigen}. No se ha enviado nada al cliente.` } };
+}
+
 // ---------- Herramienta de DAN ----------
 
 export const TOOL_STELORDER = {
@@ -284,28 +338,31 @@ export const TOOL_STELORDER = {
     "buscar_clientes: datos de un cliente (nombre, CIF, teléfono, correo). " +
     "facturas_pendientes: facturas sin cobrar de un cliente (cliente = nombre o CIF). " +
     "catalogo: precio de venta y stock de un producto o servicio del catálogo (texto = marca, modelo o referencia, ej. 'FAAC 391'). " +
-    "Solo lectura: no cambia nada en STEL.",
+    "convertir: pasa un documento al siguiente paso en STEL (PRT → PDT, PDT → ABT y, si está activado, ABT → FAC en borrador) copiando sus líneas y enlazándolo; úsalo SOLO después de que el usuario lo confirme expresamente. " +
+    "El resto de acciones son de solo lectura.",
   input_schema: {
     type: "object",
     properties: {
-      accion: { type: "string", enum: ["buscar_presupuestos", "ver_documento", "buscar_documentos", "buscar_clientes", "facturas_pendientes", "catalogo"] },
+      accion: { type: "string", enum: ["buscar_presupuestos", "ver_documento", "buscar_documentos", "buscar_clientes", "facturas_pendientes", "catalogo", "convertir"] },
       texto: { type: "string", description: "Palabras a buscar (título, referencia, partidas; o nombre/CIF/teléfono del cliente en buscar_clientes)." },
       cliente: { type: "string", description: "buscar_presupuestos, buscar_documentos y facturas_pendientes: nombre (o parte) o CIF del cliente." },
       estado: { type: "string", description: "buscar_presupuestos: estado en STEL (ej. Pendiente, Aceptado). Opcional." },
       id: { type: "integer", description: "ver_documento: id devuelto por la búsqueda." },
       tipo: { type: "string", enum: ["trabajo", "venta", "pedido", "albaran", "factura"], description: "ver_documento: tipo devuelto por la búsqueda. buscar_documentos: pedido, albaran o factura." },
-      referencia: { type: "string", description: "ver_documento: referencia (PRT/PDT/ABT/FAC + número) si no hay id." },
+      referencia: { type: "string", description: "ver_documento y convertir: referencia (PRT/PDT/ABT/FAC + número) si no hay id." },
+      destino: { type: "string", enum: ["pedido", "albaran", "factura"], description: "convertir: documento que se crea (por defecto el siguiente paso)." },
     },
     required: ["accion"],
   },
 };
 
-export async function stelorderTool(env, input = {}, { admin = false } = {}) {
+export async function stelorderTool(env, input = {}, { admin = false, usuario = "" } = {}) {
   if (!stelConfigurado(env)) return { error: "STEL Order no está conectado: falta el secreto STEL_APIKEY_DOTICS en Cloudflare." };
   try {
     if (input.accion === "buscar_presupuestos") return { resultado: await buscarPresupuestos(env, input) };
     if (input.accion === "ver_presupuesto" || input.accion === "ver_documento") { const r = await verDocumento(env, input); return r.error ? r : { resultado: r }; }
     if (input.accion === "buscar_documentos") return await buscarDocumentos(env, input);
+    if (input.accion === "convertir") return await convertirDoc(env, input, usuario);
     if (input.accion === "buscar_clientes") return { resultado: await buscarClientes(env, input) };
     if (input.accion === "facturas_pendientes") return await facturasPendientes(env, input);
     if (input.accion === "catalogo") return await buscarCatalogo(env, input, { admin });
