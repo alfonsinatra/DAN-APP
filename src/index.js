@@ -30,7 +30,7 @@ import { TOOL_RRHH, rrhhTool, saldo as saldoRRHH, pedir as pedirRRHH, anadirJust
 import { TOOL_MUSICA, musicaTool, puedeSpotify, spotifyConfigurado, conectado as spotifyConectado, urlConectar as urlSpotify, callbackSpotify, desconectar as desconectarSpotify, reanudar as reanudarSpotify } from "./spotify.js";
 import { TOOL_GASTOS, gastosTool, misGastos, leerTicket, subirTicket, anularTicket, archivoTicket, equipoGastos, reembolsar as reembolsarGasto, informeGastos, cronGastos, pdfGastos } from "./gastos.js";
 import { TOOL_CAE, caeTool, datosCAE, guardarDoc as guardarDocCAE, borrarDoc as borrarDocCAE, archivoDoc as archivoCAE, leerDocumento as leerDocCAE, guardarPlataforma, borrarPlataforma, marcarEstado as estadoCAE, ajustesCAE, puedeEntrar as puedeEntrarCAE, avisosCaducidad, resumenCAE, avisosCAE } from "./cae.js";
-import { conPersonal, sesionValida, puestoDe, PUESTOS, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
+import { migrarColorLima, conPersonal, sesionValida, puestoDe, PUESTOS, verPersonal, cambiarPersonal, puedeGestionar as gestionaPersonal, TOOL_PERSONAL, personalTool } from "./personal.js";
 import { IDIOMAS, idiomaDe, instruccionIdioma } from "./idioma.js";
 import { consultar as consultaLegal, historial as historialLegal, guardarConfigLegal, novedadesSemanales } from "./legal.js";
 import { TOOL_STELORDER, stelorderTool, stelConfigurado, crearEnStel } from "./stelorder.js";
@@ -63,6 +63,7 @@ export default {
       ctx.waitUntil(cronInformeMensual(env).catch((e) => console.error("Informe mensual", e?.message)));
       // Recibos de Anthropic (los reenvía el Gmail de Alfonso a su correo de Microsoft) -> a Sandra y a estadísticas, cada hora
       ctx.waitUntil(cronFacturasIA(env).catch((e) => console.error("Facturas IA", e?.message)));
+      ctx.waitUntil(migrarColorLima(env).catch((e) => console.error("Color lima", e?.message)));
     } else if (event.cron === "0 7 * * 1") {
       ctx.waitUntil(resumenSemanal(env).catch((e) => console.error("Resumen semanal", e?.message)));
       ctx.waitUntil(copiaSeguridad(env).catch((e) => console.error("Copia de seguridad", e?.message)));

@@ -202,3 +202,19 @@ export async function personalTool(env, input = {}, user) {
   }
   return { error: "Acción desconocida." };
 }
+
+// Cambio de colores pedido por Alfonso (15-12-2026): el verde lima (10) también es de Pavlo (antes estaba en
+// Sergio, que sigue con el 2). Se aplica una vez a la lista de personal guardada (KV personal:mig:lima).
+export async function migrarColorLima(env) {
+  if (!env.DAN_KV || (await env.DAN_KV.get("personal:mig:lima"))) return;
+  const p = await leerPersonal(env, { fresco: true });
+  if (p?.personas?.length) {
+    const pav = p.personas.find((x) => /^pa(v|b)lo$/i.test(norm(x.nombre)));
+    if (!pav) return; // aún no está: se intenta en la próxima vuelta
+    for (const x of p.personas) if (x !== pav && (x.colores || []).includes(10)) x.colores = x.colores.filter((c) => c !== 10);
+    pav.colores = [...new Set([...(pav.colores || []), 10])];
+    p.cambios = [{ cuando: new Date().toISOString(), por: "DAN (pedido por Alfonso)", accion: "color verde lima añadido", nombre: pav.nombre }, ...(p.cambios || [])].slice(0, 200);
+    await guardarPersonal(env, p);
+  }
+  await env.DAN_KV.put("personal:mig:lima", "1");
+}
