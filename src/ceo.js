@@ -11,7 +11,7 @@ import { mantenimientosPendientes } from "./servicio.js";
 import { leerAgenda } from "./agenda.js";
 import { EMPRESAS } from "./empresas.js";
 import { resumenAverias } from "./trello.js";
-import { leerLeads } from "./leads.js";
+import { leerLeads, archivada, fechaArchivo } from "./leads.js";
 import { datosEquipo } from "./gastos.js";
 import { facturadoIA, fmtImportes } from "./factura-ia.js";
 import { informeConsultas, csvConsultas } from "./consultas.js";
@@ -304,12 +304,12 @@ function finDeMes(m) { const [y, mm] = m.split("-").map(Number); return new Date
 export async function datosInformeMensual(env, m) {
   const desde = m + "-01", hasta = finDeMes(m), dias = Number(hasta.slice(8));
   const diaMadrid = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: TZ });
-  const [st, emb, horas, avs, leads, gastos] = await Promise.all([
+  let [st, emb, horas, avs, leads, gastos] = await Promise.all([
     resumen(env, dias, hasta),
     embudo(env, desde, hasta),
     horasTecnicos(env, desde, hasta),
     env.DAN_KV.get(`reg:averia:${m}`, "json").catch(() => null).then((l) => l || []),
-    leerLeads(env, 14).catch(() => []).then((l) => l.filter((x) => x.estado !== "anterior" && x.creado && diaMadrid(x.creado).startsWith(m))),
+    leerLeads(env, 14).catch(() => []).then((l) => l.filter((x) => x.estado !== "anterior" && x.creado)),
     datosEquipo(env, m).catch(() => null),
   ]);
   const ia = await facturadoIA(env, m).catch(() => null);
@@ -317,6 +317,10 @@ export async function datosInformeMensual(env, m) {
   const cuenta = (acc) => avs.filter((x) => x.accion === acc).length;
   const porTec = {};
   for (const x of avs.filter((x) => x.accion === "resuelta")) porTec[x.tecnico] = (porTec[x.tecnico] || 0) + 1;
+  // Carolina: los avisos que entraron en el mes y los que se archivaron en el mes (ganadas, rechazadas con motivo, En Trello)
+  const todosLeads = leads;
+  leads = todosLeads.filter((x) => diaMadrid(x.creado).startsWith(m));
+  const arch = todosLeads.filter((x) => archivada(x) && diaMadrid(fechaArchivo(x)).startsWith(m));
   const n = (f) => leads.filter(f).length;
   const resp = leads.filter((l) => l.contactado_en).map((l) => (new Date(l.contactado_en) - new Date(l.creado)) / 36e5).filter((h) => h >= 0);
   return {
@@ -324,7 +328,10 @@ export async function datosInformeMensual(env, m) {
     averias: { creadas: cuenta("creada"), aceptadas: cuenta("aceptada"), resueltas: cuenta("resuelta"), anuladas: cuenta("anulada"), devueltas: cuenta("devuelta"), resueltas_por_tecnico: porTec },
     carolina: { total: leads.length, averias: n((l) => l.tipo === "averia"), instalaciones: n((l) => l.tipo === "instalacion"), otros: n((l) => l.tipo === "otro"),
       sin_contestar: n((l) => l.estado === "nuevo"), ganados: n((l) => l.estado === "ganado"), perdidos: n((l) => l.estado === "perdido"),
-      respuesta_media_horas: resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null },
+      respuesta_media_horas: resp.length ? Math.round((resp.reduce((a, b) => a + b, 0) / resp.length) * 10) / 10 : null,
+      archivadas_mes: { total: arch.length, ganadas: arch.filter((x) => x.estado === "ganado").length, rechazadas: arch.filter((x) => x.estado === "perdido").length, en_trello: arch.filter((x) => x.estado === "en_trello").length,
+        lista: arch.sort((a, b) => String(fechaArchivo(a)).localeCompare(String(fechaArchivo(b)))).map((x) => ({ fecha: diaMadrid(fechaArchivo(x)), nombre: x.nombre, tipo: x.tipo, estado: x.estado, motivo: x.motivo || "", por: x.archivado_por || "" })) },
+      en_curso_hoy: todosLeads.filter((x) => !archivada(x)).length },
     ia_facturado: ia,
     consultas,
     gastos: gastos ? { empresa: gastos.total.empresa, propio: gastos.total.propio, a_devolver: gastos.total.a_devolver, tickets: gastos.personas.reduce((a, p) => a + p.tickets.filter((t) => !t.anulado).length, 0) } : null,
@@ -353,7 +360,9 @@ ${tabla(st.usuarios.map((u) => [u.nombre, `${u.consultas} consultas`, `${u.parte
 <p>Por empresa: DOTICS ${st.presupuestos.DOTICS.n} (${esc(st.presupuestos.DOTICS.importe)}) · NANS ${st.presupuestos.NANS.n} (${esc(st.presupuestos.NANS.importe)}) · subcontratas ${st.subcontratas.n} (margen ${esc(st.subcontratas.margen)})</p>
 <h3 style="color:#F58C26">Averías (Trello)</h3><p>Creadas desde DAN ${a.creadas} · aceptadas ${a.aceptadas} · resueltas ${a.resueltas} · anuladas ${a.anuladas} · devueltas ${a.devueltas}</p>
 ${tabla(Object.entries(a.resueltas_por_tecnico).sort((x, y) => y[1] - x[1]).map(([t, n]) => [t, `${n} resueltas`]))}
-<h3 style="color:#F58C26">Carolina (chatbot telefónico)</h3><p>${c.total} avisos · averías ${c.averias} · instalaciones ${c.instalaciones} · otros ${c.otros} · ganados ${c.ganados} · perdidos ${c.perdidos} · sin contestar ${c.sin_contestar}${c.respuesta_media_horas != null ? ` · respuesta media ${c.respuesta_media_horas} h` : ""}</p>
+<h3 style="color:#F58C26">Carolina (chatbot telefónico)</h3><p>${c.total} avisos nuevos · averías ${c.averias} · instalaciones ${c.instalaciones} · otros ${c.otros} · sin contestar ${c.sin_contestar}${c.respuesta_media_horas != null ? ` · respuesta media ${c.respuesta_media_horas} h` : ""}</p>
+<p>Archivadas en el mes: <b>${c.archivadas_mes.total}</b> · ganadas <b>${c.archivadas_mes.ganadas}</b> · rechazadas ${c.archivadas_mes.rechazadas} · pasadas a Trello ${c.archivadas_mes.en_trello}. Siguen en curso hoy: ${c.en_curso_hoy}.</p>
+${c.archivadas_mes.lista.length ? tabla([["Fecha", "Cliente", "Resultado", "Motivo / quién"], ...c.archivadas_mes.lista.map((x) => [x.fecha, x.nombre, x.estado === "ganado" ? "Ganada" : x.estado === "perdido" ? "Rechazada" : "En Trello", [x.motivo, x.por].filter(Boolean).join(" · ")])]) : ""}
 <h3 style="color:#F58C26">Partes y horas por técnico</h3><p>${d.horas.partes} partes (DOTICS ${st.partes.DOTICS} · NANS ${st.partes.NANS})</p>
 ${tabla(d.horas.por_tecnico.map((t) => [t.tecnico, `${t.horas} h`, `${t.partes} partes`]))}
 <h3 style="color:#F58C26">Coste de la IA</h3><p>Estimado por DAN: ${st.coste_api_usd} USD (${st.coste_por_consulta_cent} céntimos por consulta; ${st.pct_rapidas} % en modo barato).${d.ia_facturado ? ` Facturado por Anthropic en el mes: <b>${esc(fmtImportes(d.ia_facturado.mes_total))}</b> (${d.ia_facturado.n_mes} recibos) · en el año: ${esc(fmtImportes(d.ia_facturado.anio_total))}.` : ""}</p>

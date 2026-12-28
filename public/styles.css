@@ -486,3 +486,8 @@ body.perfil-sin-coche #btnConduccion { display: none !important; }
 .assa-chip { display: inline-block; background: #3fb6e6; color: #06223a; font-weight: 800; border-radius: 8px; padding: 2px 8px; font-size: 13px; letter-spacing: .02em; vertical-align: middle; }
 .sello-prev { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .sello-prev img { width: 90px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.lead-tabs { display: flex; gap: 8px; margin: 4px 0 10px; }
+.lead-tabs .on { border-color: var(--orange, #F58C26); box-shadow: 0 0 8px rgba(245,140,38,.5); }
+.lead-buscar { width: 100%; box-sizing: border-box; margin-bottom: 8px; padding: 10px; background: rgba(5,15,30,.9); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 15px; }
+.lead.archivada { opacity: .85; }
+.lead-motivo { margin-top: 4px; color: #ffb27a; font-size: 14px; }

@@ -200,7 +200,8 @@ export default {
       }
       if (url.pathname === "/api/leads") {
         if (!esEquipoCarolina(env, user)) return json({ error: "Los avisos de Carolina los gestiona su equipo" }, 403);
-        return json(await listaLeads(env, 3));
+        const b = await request.json().catch(() => ({}));
+        return json(await listaLeads(env, 3, { archivadas: !!b.archivadas, buscar: b.buscar }));
       }
       if (url.pathname === "/api/leads/estado" && request.method === "POST") {
         if (!esEquipoCarolina(env, user)) return json({ error: "Los avisos de Carolina los gestiona su equipo" }, 403);

@@ -1050,8 +1050,8 @@ function pintarAverias(d) {
 }
 // ---------------- Clientes del chatbot telefónico (solo admin) ----------------
 const LEAD_TIPO = { averia: "🔧 Avería", instalacion: "🚪 Instalación / presupuesto", otro: "💬 Otro" };
-const LEAD_EST = { nuevo: "🔴 Sin contestar", contactado: "📲 Contactado", visita: "📏 Visita", presupuestado: "💶 Presupuestado", ganado: "✅ Ganado", perdido: "❌ Perdido", en_trello: "🔧 En Trello (averías)" };
-function abrirLeads() { $("leadsTit").textContent = "📞 Avisos de Carolina"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…"; cargarLeads(); }
+const LEAD_EST = { nuevo: "🔴 Sin contestar", contactado: "📲 Contactado", visita: "📏 Visita", presupuestado: "💶 Presupuestado", ganado: "✅ Ganada (archivar)", perdido: "❌ Rechazada (archivar)", en_trello: "🔧 En Trello (archivar)" };
+function abrirLeads() { leadsVista = "curso"; leadsBuscar = ""; $("leadsTit").textContent = "📞 Avisos de Carolina"; $("leadsPanel").classList.remove("hidden"); $("leadsMsg").textContent = ""; $("leadsBody").innerHTML = "Cargando…"; cargarLeads(); }
 $("btnCarolina").onclick = abrirLeads;
 $("leadsClose").onclick = () => $("leadsPanel").classList.add("hidden");
 async function badgeCarolina() {
@@ -1100,23 +1100,50 @@ async function abrirStatsCarolina(periodo) {
   } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }
 }
 
+let leadsVista = "curso", leadsBuscar = "";
 async function cargarLeads() {
   const e = escapeHtml;
+  const archivo = leadsVista === "archivo";
   try {
-    const d = await api("/api/leads", {});
+    const d = await api("/api/leads", archivo ? { archivadas: true, buscar: leadsBuscar } : {});
     const r = d.resumen;
-    $("leadsBody").innerHTML = `<div class="stat-line">Últimos 3 meses: <b>${r.total}</b> llamadas · ${r.instalaciones} presupuestos · ${r.averias} averías · ${r.otros} otros</div>
-      <div class="stat-line">Sin contestar <b>${r.sin_contestar}</b>${r.sin_contestar_24h ? ` (⏰ ${r.sin_contestar_24h} más de 24 h)` : ""} · visitas ${r.visitas} · presupuestados ${r.presupuestados} · ganados <b>${r.ganados}</b> · perdidos ${r.perdidos}</div>` +
-      (d.leads.length ? d.leads.map((l) => `<div class="averia lead ${l.estado === "nuevo" ? "urgente" : ""}" data-id="${e(l.id)}">
+    const fecha = (iso) => new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const tabs = `<div class="lead-tabs"><button class="btn fich-mini ${archivo ? "" : "on"}" data-v="curso">📋 En curso (${r.en_curso})</button><button class="btn fich-mini ${archivo ? "on" : ""}" data-v="archivo">🗄️ Archivadas (${r.archivadas})</button></div>`;
+    const cab = archivo
+      ? `<input id="leadsBuscar" class="lead-buscar" type="search" placeholder="Buscar por nombre, teléfono o motivo…" value="${e(leadsBuscar)}">
+         <div class="stat-line small">Ganadas, rechazadas (con su motivo) y las pasadas a Trello. Cuentan en el informe de cada mes. Para reabrir una, cámbiale el estado.</div>`
+      : `<div class="stat-line">Últimos 3 meses: <b>${r.total}</b> llamadas · ${r.instalaciones} presupuestos · ${r.averias} averías · ${r.otros} otros</div>
+         <div class="stat-line">Sin contestar <b>${r.sin_contestar}</b>${r.sin_contestar_24h ? ` (⏰ ${r.sin_contestar_24h} más de 24 h)` : ""} · visitas ${r.visitas} · presupuestados ${r.presupuestados} · ganados <b>${r.ganados}</b> · rechazados ${r.perdidos}</div>`;
+    $("leadsBody").innerHTML = tabs + cab +
+      (d.leads.length ? d.leads.map((l) => `<div class="averia lead ${l.estado === "nuevo" ? "urgente" : ""} ${archivo ? "archivada" : ""}" data-id="${e(l.id)}">
         <div class="av-tit">${e(l.nombre)} <span class="prio ${l.urgente ? "urg" : ""}">${l.urgente ? "🚨 " : ""}${LEAD_TIPO[l.tipo] || l.tipo}</span>${l.en_trello ? ' <span class="prio">en Trello</span>' : ""}</div>
         <div>${e(l.resumen || l.texto)}</div>
-        <div class="small">${new Date(l.creado).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${e(l.telefono || l.email || "sin contacto")} · ${LEAD_EST[l.estado] || l.estado}${l.horas_sin_contestar >= 24 ? ` · ⏰ ${l.horas_sin_contestar} h` : ""}</div>
-        <div class="av-acc">${l.whatsapp ? `<a class="btn whatsapp lead-wa" href="${e(l.whatsapp)}" target="_blank" rel="noopener">📲 WhatsApp</a>` : ""}${l.telefono ? `<a class="btn lead-tel" href="tel:${e(l.telefono)}">📞</a>` : ""}
-          <select class="lead-est">${Object.entries(LEAD_EST).filter(([k]) => k !== "en_trello" || l.estado === "en_trello").map(([k, v]) => `<option value="${k}" ${k === l.estado ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")
-        : `<div class="stat-line">Todavía no ha llegado ningún aviso de Carolina.</div>`);
+        ${archivo && l.motivo ? `<div class="lead-motivo">Motivo: ${e(l.motivo)}</div>` : ""}
+        <div class="small">${fecha(l.creado)} · ${e(l.telefono || l.email || "sin contacto")} · ${(LEAD_EST[l.estado] || l.estado).replace(" (archivar)", "")}${archivo && l.archivado ? ` · archivada ${fecha(l.archivado)}${l.archivado_por ? " por " + e(l.archivado_por) : ""}` : ""}${l.horas_sin_contestar >= 24 ? ` · ⏰ ${l.horas_sin_contestar} h` : ""}</div>
+        <div class="av-acc">${!archivo && l.whatsapp ? `<a class="btn whatsapp lead-wa" href="${e(l.whatsapp)}" target="_blank" rel="noopener">📲 WhatsApp</a>` : ""}${l.telefono ? `<a class="btn lead-tel" href="tel:${e(l.telefono)}">📞</a>` : ""}
+          <select class="lead-est">${Object.entries(LEAD_EST).filter(([k]) => k !== "en_trello" || l.estado === "en_trello" || l.en_trello).map(([k, v]) => `<option value="${k}" ${k === l.estado ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")
+        : `<div class="stat-line">${archivo ? (leadsBuscar ? "No hay archivadas que coincidan." : "Todavía no hay ninguna archivada.") : "No hay ningún aviso en curso. 👍"}</div>`);
     const b = $("leadsBody");
-    const cambiar = async (id, estado) => { try { await api("/api/leads/estado", { id, estado }); } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; } cargarLeads(); badgeCarolina(); };
-    b.querySelectorAll(".lead-est").forEach((s) => (s.onchange = () => cambiar(s.closest(".lead").dataset.id, s.value)));
+    b.querySelectorAll(".lead-tabs button").forEach((t) => (t.onclick = () => { leadsVista = t.dataset.v; $("leadsMsg").textContent = ""; cargarLeads(); }));
+    const bus = $("leadsBuscar");
+    if (bus) { let tm; bus.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { leadsBuscar = bus.value.trim(); cargarLeads().then(() => { const x = $("leadsBuscar"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }); }, 400); }; }
+    const cambiar = async (id, estado, nota) => {
+      try {
+        await api("/api/leads/estado", { id, estado, nota });
+        if (["ganado", "perdido", "en_trello"].includes(estado) && !archivo) $("leadsMsg").textContent = estado === "ganado" ? "✅ Ganada: archivada. La tienes en 🗄️ Archivadas." : estado === "perdido" ? "❌ Rechazada: archivada con su motivo." : "Archivada (en Trello).";
+        else if (archivo && !["ganado", "perdido", "en_trello"].includes(estado)) $("leadsMsg").textContent = "Reabierta: vuelve a 📋 En curso.";
+      } catch (err) { $("leadsMsg").textContent = "⚠️ " + err.message; }
+      cargarLeads(); badgeCarolina();
+    };
+    b.querySelectorAll(".lead-est").forEach((s) => (s.onchange = () => {
+      const id = s.closest(".lead").dataset.id;
+      if (s.value === "perdido") {
+        const motivo = (prompt("¿Por qué se ha rechazado? (obligatorio, p. ej. «precio alto», «ya lo hizo otro», «no contesta»)") || "").trim();
+        if (motivo.length < 3) { $("leadsMsg").textContent = "Sin motivo no se puede marcar como rechazada."; return cargarLeads(); }
+        return cambiar(id, "perdido", motivo);
+      }
+      cambiar(id, s.value);
+    }));
     // Al abrir el WhatsApp o llamar, queda como contactado (si estaba sin contestar)
     b.querySelectorAll(".lead-wa, .lead-tel").forEach((a) => a.addEventListener("click", () => { const c = a.closest(".lead"); if (c.classList.contains("urgente")) setTimeout(() => cambiar(c.dataset.id, "contactado"), 300); }));
   } catch (err) { $("leadsBody").innerHTML = `<div class="stat-line">⚠️ ${e(err.message)}</div>`; }

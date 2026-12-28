@@ -15,6 +15,12 @@ const TZ = "Europe/Madrid";
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: TZ });
 const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 export const ESTADOS_LEAD = ["nuevo", "contactado", "visita", "presupuestado", "ganado", "perdido", "en_trello", "anterior"];
+// Archivadas (pedido por Alfonso 28-12-2026): ganadas, rechazadas (con motivo obligatorio) y las marcadas «En Trello»
+// salen de la pantalla de trabajo; se pueden consultar en «Archivadas» y cuentan en el informe mensual.
+export const ESTADOS_ARCHIVO = ["ganado", "perdido", "en_trello"];
+export const archivada = (l) => ESTADOS_ARCHIVO.includes(l.estado);
+// Fecha en que se archivó (las antiguas, sin el campo, por su último cambio de estado)
+export const fechaArchivo = (l) => l.archivado || (l.historial || []).filter((h) => ESTADOS_ARCHIVO.includes(h.estado)).at(-1)?.fecha || l.creado;
 
 // ---------- Lectura del correo ----------
 export function parsearCorreo(asunto, texto) {
@@ -215,28 +221,44 @@ async function aviso24h(env) {
 }
 
 // ---------- Consultas y cambios (panel 👑 y voz) ----------
-export async function listaLeads(env, meses = 3) {
-  const ls = (await leerLeads(env, meses)).filter((l) => l.estado !== "anterior");
+export async function listaLeads(env, meses = 3, { archivadas = false, buscar = "" } = {}) {
+  const todos = (await leerLeads(env, 13)).filter((l) => l.estado !== "anterior");
+  const desde = new Date(Date.now() - meses * 31 * 864e5).toISOString();
+  const ls = todos.filter((l) => l.creado >= desde);
   const cuenta = (f) => ls.filter(f).length;
+  const enCurso = todos.filter((l) => !archivada(l));
+  const archivo = todos.filter(archivada);
   const resumen = {
     total: ls.length,
     averias: cuenta((l) => l.tipo === "averia"), instalaciones: cuenta((l) => l.tipo === "instalacion"), otros: cuenta((l) => l.tipo === "otro"),
-    sin_contestar: cuenta((l) => l.estado === "nuevo"), sin_contestar_24h: cuenta((l) => l.estado === "nuevo" && Date.now() - new Date(l.creado) > 864e5),
+    sin_contestar: enCurso.filter((l) => l.estado === "nuevo").length, sin_contestar_24h: enCurso.filter((l) => l.estado === "nuevo" && Date.now() - new Date(l.creado) > 864e5).length,
     contactados: cuenta((l) => !["nuevo", "en_trello"].includes(l.estado)), visitas: cuenta((l) => ["visita", "presupuestado", "ganado"].includes(l.estado)),
     presupuestados: cuenta((l) => ["presupuestado", "ganado"].includes(l.estado)), ganados: cuenta((l) => l.estado === "ganado"), perdidos: cuenta((l) => l.estado === "perdido"),
+    en_curso: enCurso.length, archivadas: archivo.length,
   };
-  return { ok: true, resumen, leads: ls.filter((l) => l.estado !== "anterior").slice(0, 60).map(conUrl) };
+  if (archivadas) {
+    const q = norm(buscar);
+    const lista = archivo.filter((l) => !q || norm(`${l.nombre} ${l.telefono} ${l.resumen} ${l.texto} ${l.motivo || ""} ${l.direccion || ""}`).includes(q))
+      .sort((a, b) => String(fechaArchivo(b)).localeCompare(String(fechaArchivo(a))));
+    return { ok: true, resumen, archivadas: true, leads: lista.slice(0, 150).map((l) => ({ ...conUrl(l), archivado: fechaArchivo(l) })) };
+  }
+  return { ok: true, resumen, leads: enCurso.slice(0, 100).map(conUrl) };
 }
 export async function cambiarEstadoLead(env, id, estado, user, nota) {
-  estado = norm(estado).replace(/\s+/g, "_").replace(/^presupuesto$/, "presupuestado").replace(/^contactad[oa]$/, "contactado");
+  estado = norm(estado).replace(/\s+/g, "_").replace(/^presupuesto$/, "presupuestado").replace(/^contactad[oa]$/, "contactado").replace(/^(rechazad[oa]|perdid[oa])$/, "perdido").replace(/^ganad[oa]$/, "ganado");
   if (!ESTADOS_LEAD.includes(estado)) return { error: `Estado no válido. Usa: ${ESTADOS_LEAD.slice(0, 6).join(", ")}.` };
-  const ls = await leerLeads(env, 3);
+  nota = String(nota || "").trim();
+  if (estado === "perdido" && nota.length < 3) return { error: "Para marcarla como rechazada hay que escribir el motivo." };
+  const ls = await leerLeads(env, 13);
   const q = norm(id);
   const l = ls.find((x) => x.id === id) || ls.find((x) => q && (norm(x.nombre).includes(q) || String(x.telefono).includes(q.replace(/\s/g, ""))));
   if (!l) return { error: "No encuentro ese cliente de Carolina. Dime el nombre o el teléfono." };
-  l.historial = [...(l.historial || []), { fecha: new Date().toISOString(), estado, por: user, ...(nota ? { nota: String(nota).slice(0, 200) } : {}) }].slice(-20);
+  const ahora = new Date().toISOString();
+  l.historial = [...(l.historial || []), { fecha: ahora, estado, por: user, ...(nota ? { nota: nota.slice(0, 200) } : {}) }].slice(-20);
   l.estado = estado;
-  if (estado !== "nuevo" && !l.contactado_en) l.contactado_en = new Date().toISOString();
+  if (estado !== "nuevo" && !l.contactado_en) l.contactado_en = ahora;
+  if (ESTADOS_ARCHIVO.includes(estado)) { l.archivado = ahora; l.archivado_por = user; if (estado === "perdido") l.motivo = nota.slice(0, 300); else delete l.motivo; }
+  else { delete l.archivado; delete l.archivado_por; delete l.motivo; } // reabierta: vuelve a la pantalla
   await guardarLead(env, l);
   return { resultado: conUrl(l) };
 }
@@ -300,13 +322,14 @@ export async function avisosLeads(env) {
 export const TOOL_CAROLINA = {
   name: "carolina",
   description: "Avisos de Carolina, el chatbot que coge el teléfono de particulares. listar: avisos (por defecto los sin contestar y los abiertos), con nombre, qué quiere, teléfono y WhatsApp preparado. " +
-    "estado: cambia el estado de un cliente (cliente = nombre o teléfono; estado = contactado, visita, presupuestado, ganado o perdido; nota opcional). Nunca se escribe al cliente desde DAN.",
+    "estado: cambia el estado de un cliente (cliente = nombre o teléfono; estado = contactado, visita, presupuestado, ganado o perdido). Ganado y perdido (rechazado) se archivan; para perdido el motivo es OBLIGATORIO en nota (pregúntalo si no lo dice). listar: los que se están trabajando; con archivadas true, las archivadas. Nunca se escribe al cliente desde DAN.",
   input_schema: {
     type: "object",
     required: ["accion"],
     properties: {
       accion: { type: "string", enum: ["listar", "estado"] },
-      todos: { type: "boolean", description: "listar: true para ver también los cerrados." },
+      archivadas: { type: "boolean", description: "listar: true para ver las archivadas (ganadas, rechazadas con su motivo, pasadas a Trello)." },
+      buscar: { type: "string", description: "listar archivadas: filtra por nombre, teléfono o texto." },
       cliente: { type: "string" }, estado: { type: "string" }, nota: { type: "string" },
     },
   },
@@ -314,7 +337,6 @@ export const TOOL_CAROLINA = {
 export async function carolinaTool(env, input, user) {
   if (!esEquipoCarolina(env, user)) return { error: "Los avisos de Carolina los gestionan " + equipoCarolina(env).join(", ") + "." };
   if (input?.accion === "estado") return cambiarEstadoLead(env, String(input.cliente || ""), input.estado, user, input.nota);
-  const r = await listaLeads(env, 3);
-  const abiertos = r.leads.filter((l) => input?.todos || !["ganado", "perdido"].includes(l.estado));
-  return { resultado: { resumen: r.resumen, avisos: abiertos.slice(0, 20).map(({ historial, whatsapp, ...l }) => ({ ...l, tiene_whatsapp: !!whatsapp })), nota: "El WhatsApp y la llamada se hacen desde el panel 📞 Carolina." } };
+  const r = await listaLeads(env, 3, { archivadas: !!(input?.archivadas || input?.todos), buscar: input?.buscar });
+  return { resultado: { resumen: r.resumen, archivadas: !!r.archivadas, avisos: r.leads.slice(0, 20).map(({ historial, whatsapp, ...l }) => ({ ...l, tiene_whatsapp: !!whatsapp })), nota: "El WhatsApp y la llamada se hacen desde el panel 📞 Carolina." } };
 }
