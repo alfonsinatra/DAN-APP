@@ -1,5 +1,5 @@
 // Ahorro de coste (regla de Alfonso, 14-12-2026): Haiku por defecto para TODO.
-// Sonnet solo si: el técnico pulsa «Consulta difícil» (o lo dice), es un presupuesto / PRT / subcontrata
+// Sonnet solo si: se pide que piense bien / use toda su capacidad, se repite la pregunta, es un presupuesto / PRT / subcontrata
 // (también confirmar uno), hay un PDF, o Haiku contesta que no puede (marca ESCALAR).
 
 export const ESCALAR = "[[SONNET]]";
@@ -8,8 +8,20 @@ export const ESCALAR = "[[SONNET]]";
 const PRESUPUESTO = /presupuest|subcontrat|\b(prt|pdt)\b|partida|margen|cuadro de precios|oferta econ[oó]mica/i;
 // Si DAN estaba con un presupuesto (resumen, pidiendo precios o confirmación), se sigue en Sonnet
 const CONTEXTO_PRESUPUESTO = /presupuest|subcontrat|\b(prt|pdt)\b|partida|margen|base imponible|¿lo genero/i;
-// «Consulta difícil» dicha por voz o escrita al principio
-export const DIFICIL = /^\s*(consulta dif[ií]cil|pregunta dif[ií]cil|pi[eé]nsalo bien|modo experto)\b[\s,.:;-]*/i;
+// Se pide expresamente que piense más (por voz o escrito), en cualquier parte de la frase
+export const DIFICIL = /consulta dif[ií]cil|pregunta dif[ií]cil|pi[eé]ns(a|alo|atelo) (bien|mejor|a fondo|despacio|con calma)|pi[eé]nsatelo|toda tu (capacidad|inteligencia)|m[aá]xima capacidad|a fondo|modo experto|esfu[eé]rzate|r[aá]zonalo|usa (la|el) (ia|modelo|inteligencia) (lista|potente|buen[ao]|complet[ao]|grande)|con (toda|m[aá]s) (la )?inteligencia/i;
+// Quejas de que la respuesta no vale: la repregunta va al modelo potente
+const QUEJA = /\b(no me (has|habéis) (contestado|respondido)|no es eso|eso no es (as[ií]|correcto|verdad)|no me sirve|est[aá] mal|incorrect[oa]|te has equivocado|no (lo )?entiendes|otra vez|rep[ií]te(lo)?|vuelve a (mirarlo|pensarlo|intentarlo)|no me convence)\b/i;
+const palabras = (t) => new Set(String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\[resumen[\s\S]*?\[fin del resumen\]/, "").match(/[a-z0-9ñ]{3,}/g) || []);
+// ¿Repite la pregunta anterior? (casi las mismas palabras que su mensaje anterior)
+export function repitePregunta(history) {
+  const us = history.filter((m) => m.role === "user");
+  if (us.length < 2) return false;
+  const a = palabras(texto(us.at(-1).content)), b = palabras(texto(us.at(-2).content));
+  if (a.size < 3 || b.size < 3) return false;
+  let comun = 0; for (const w of a) if (b.has(w)) comun++;
+  return comun / Math.min(a.size, b.size) >= 0.7;
+}
 
 const texto = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b.type === "text").map((b) => b.text).join(" ") : "");
 
@@ -20,6 +32,7 @@ export function elegirModelo(history, { pdf = false, dificil = false, partesSonn
   const last = history[history.length - 1];
   const t = texto(last?.content);
   if (DIFICIL.test(t)) return { modelo: "sonnet", motivo: "dificil" };
+  if (QUEJA.test(t) || repitePregunta(history)) return { modelo: "sonnet", motivo: "repetida" };
   if (PRESUPUESTO.test(t)) return { modelo: "sonnet", motivo: "presupuesto" };
   const prev = [...history].reverse().find((m) => m.role === "assistant");
   if (prev && CONTEXTO_PRESUPUESTO.test(texto(prev.content).slice(-800))) return { modelo: "sonnet", motivo: "presupuesto" };

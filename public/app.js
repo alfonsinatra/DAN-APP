@@ -2425,7 +2425,6 @@ function renderHistory() {
   for (const m of history) addMessage(m.role, m.content, { sources: m.sources, photo: null, presupuestos: m.presupuestos });
 }
 
-let modoDificil = false;
 async function send(text, opts = {}) {
   text = (text || "").trim();
   if (busy) return;
@@ -2450,20 +2449,12 @@ async function send(text, opts = {}) {
   try {
     const payload = { messages: history.map(({ role, content, file }) => (file ? { role, content, file } : { role, content })) };
     if (photo && !esPdf) payload.image = { media_type: photo.media_type, data: photo.data };
-    if (opts.dificil || modoDificil) payload.dificil = true;
-    modoDificil = false; $("btnDificil")?.classList.remove("on");
+    if (opts.dificil) payload.dificil = true;
     const data = await api("/api/chat", payload);
     const prs = data.presupuestos || [];
     history.push({ role: "assistant", content: data.text, sources: data.sources || [], presupuestos: prs.map(({ pdf, ...r }) => r) });
     store.history = history;
     const divR = addMessage("assistant", data.text, { sources: data.sources, presupuestos: prs });
-    // Contestó el modelo rápido: botón para repetir la pregunta como «consulta difícil» (modelo potente)
-    if (/haiku/.test(data.model || "") && !payload.dificil && (text || photo) && !data.parte && !(data.presupuestos || []).length) {
-      const b = document.createElement("button"); b.className = "btn fich-mini dificil-otra"; b.textContent = "🧠 Consulta difícil";
-      b.title = "Repetir la pregunta con el modelo más potente (cuesta más)";
-      b.onclick = () => { b.remove(); if (photo && !esPdf) pendingPhoto = photo; send(text, { dificil: true }); };
-      divR.insertBefore(b, divR.querySelector(".replay"));
-    }
     for (const ac of data.acciones || []) {
       if (ac.tipo === "borrador_correo") divR.insertBefore(tarjetaBorrador(ac.borrador), divR.querySelector(".replay"));
       if (ac.whatsapp) divR.insertBefore(botonWhatsApp(ac.whatsapp), divR.querySelector(".replay"));
@@ -3262,6 +3253,3 @@ $("condHablar").onclick = () => {
 $("condAverias").onclick = () => send("¿Qué averías hay pendientes?");
 $("condAgenda").onclick = () => send("¿Qué tengo hoy?");
 window.DAN_OK = true; document.getElementById("danArranque")?.remove();
-
-// 🧠 Consulta difícil: la próxima pregunta la contesta el modelo potente (Sonnet)
-$("btnDificil").onclick = () => { modoDificil = !modoDificil; $("btnDificil").classList.toggle("on", modoDificil); if (modoDificil) textInput.focus(); };
