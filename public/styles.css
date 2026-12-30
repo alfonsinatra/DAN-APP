@@ -30,9 +30,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
 /* Núcleo */
-.stage { position: relative; width: var(--stage); height: var(--stage); margin: 0 auto; flex-shrink: 0; transition: height .3s, width .3s; }
+.stage { position: relative; width: var(--stage); height: calc(var(--stage) * .72); margin: 0 auto; flex-shrink: 0; transition: height .3s, width .3s; }
 body.typing .stage { --stage: min(60vw, 26vh); }
-.core { position: absolute; left: -4%; top: -6%; width: 108%; height: 108%; user-select: none; cursor: pointer; }
+.core { position: absolute; left: 50%; top: 4%; width: 100vw; max-width: 900px; height: 84%; transform: translateX(-50%); user-select: none; cursor: pointer; }
+body.con-panel .core { width: 100%; top: 0; height: 100%; }
+body.con-panel .stage { height: var(--stage); }
+body.reading .dan-marca, body.typing .dan-marca { display: none; }
+.login-core { display: block; width: 100%; max-width: 360px; height: 130px; margin: 0 auto; }
+.login-core, .core { -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
 .dan-marca { position: absolute; left: 0; right: 0; bottom: 10%; text-align: center; font-size: 17px; font-weight: 700; letter-spacing: .45em; color: #eaf6ff;
   text-shadow: 0 0 10px rgba(92,200,255,.9), 0 0 2px #fff; pointer-events: none; }
 .dan-marca::first-letter { color: var(--orange); text-shadow: 0 0 10px rgba(255,154,60,.9); }
@@ -97,7 +102,6 @@ body.reading .dan-marca, body.typing .dan-marca, body.con-panel .dan-marca { dis
 .overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at 50% 30%, #0b2140, var(--bg) 70%); }
 .login-box { width: min(88vw, 340px); display: flex; flex-direction: column; gap: 12px; text-align: center; }
-.login-core { display: block; width: 170px; height: 170px; margin: 0 auto; }
 @keyframes breathe { 50% { transform: scale(1.04); } }
 .login-box h1 { margin: 0; letter-spacing: .3em; color: var(--blue-soft); text-shadow: 0 0 12px rgba(92, 200, 255, .8); }
 .login-box .sub { margin: 0 0 8px; font-size: 11px; letter-spacing: .2em; color: var(--muted); }

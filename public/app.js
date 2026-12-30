@@ -45,84 +45,86 @@ function setMode(m) {
   if (ch) { ch.classList.toggle("on", m === "listening"); ch.querySelector("span").textContent = m === "listening" ? "ESCUCHANDO… (toca para parar)" : m === "thinking" ? "PENSANDO…" : m === "speaking" ? "HABLANDO… (toca para callar)" : "HABLAR"; }
 }
 
-// ---- Imagen de DAN: cinta ondulada de partículas (azul DOTICS con brillos naranja) que gira y reacciona a la voz ----
-const CINTA_N = 3200, CINTA = [], POLVO = [];
-for (let i = 0; i < CINTA_N; i++) {
+// ---- Imagen de DAN: onda horizontal de partículas en varias capas de velo (azul turquesa con brillos naranja),
+// ocupa todo el ancho y reacciona a la voz y al estado ----
+const CAPAS = [ // amplitud, frecuencia, velocidad, fase, grosor, desplazamiento vertical, intensidad
+  { a: 0.24, f: 1.1, v: 0.35, ph: 0.0, g: 0.34, y: 0.02, i: 1.0 },
+  { a: 0.18, f: 1.6, v: -0.28, ph: 1.7, g: 0.22, y: -0.08, i: 0.8 },
+  { a: 0.28, f: 0.8, v: 0.22, ph: 3.1, g: 0.38, y: 0.1, i: 0.6 },
+  { a: 0.14, f: 2.1, v: 0.45, ph: 4.4, g: 0.16, y: -0.03, i: 0.5 },
+];
+const ONDA_N = 5200, ONDA = [], POLVO = [];
+for (let i = 0; i < ONDA_N; i++) {
   const r = Math.random() * 2 - 1;
-  const v = Math.sign(r) * Math.pow(Math.abs(r), 0.55); // más densidad en los bordes, como un velo
-  const borde = Math.abs(v) > 0.82;
-  CINTA.push({ u: Math.random(), v, ph: Math.random() * 6.28, sz: 0.6 + Math.random() * Math.random() * 1.6,
-    c: borde && Math.random() < 0.35 ? 2 : Math.random() < 0.06 ? 2 : Math.random() < 0.45 ? 1 : 0 });
+  const v = Math.sign(r) * Math.pow(Math.abs(r), 0.6);
+  const c = i % 10 === 0 ? 0 : i % 7 === 0 ? 1 : i % 4 === 0 ? 2 : 3; // capa
+  ONDA.push({ x: Math.random() * 2.2 - 1.1, v, c, ph: Math.random() * 6.28, sz: 0.6 + Math.random() * Math.random() * 1.8,
+    k: Math.random() < 0.05 || (Math.abs(v) > 0.9 && Math.random() < 0.15) ? 2 : Math.random() < 0.4 ? 1 : 0 });
 }
-for (let i = 0; i < 60; i++) POLVO.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random(), sz: 0.8 + Math.random() * 2.4, ph: Math.random() * 6.28, sp: 0.02 + Math.random() * 0.05, c: Math.random() < 0.25 ? 2 : 1 });
-const CINTA_COL = { idle: ["120,190,255", "215,238,255", "255,154,60"], listening: ["110,255,190", "220,255,240", "255,170,80"],
-  thinking: ["255,140,50", "255,214,170", "92,200,255"], speaking: ["92,200,255", "230,246,255", "255,154,60"] };
-const cintaEstado = new WeakMap(), PT = [0, 0, 0, 0];
+for (let i = 0; i < 70; i++) POLVO.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random(), sz: 0.8 + Math.random() * 2.2, ph: Math.random() * 6.28, sp: 0.02 + Math.random() * 0.05, c: Math.random() < 0.2 ? 2 : 1 });
+const ONDA_COL = { idle: ["70,215,235", "200,250,255", "255,154,60"], listening: ["100,255,185", "220,255,240", "255,170,80"],
+  thinking: ["255,140,50", "255,214,170", "70,215,235"], speaking: ["80,205,255", "225,246,255", "255,154,60"] };
+const ondaEstado = new WeakMap(), PT = [0, 0, 0];
 function dibujarCinta(cv, t, lvl, m, escala) {
-  let st = cintaEstado.get(cv);
-  if (!st) { st = { ctx: cv.getContext("2d"), giro: 0, last: t, mezcla: 0 }; cintaEstado.set(cv, st); }
+  let st = ondaEstado.get(cv);
+  if (!st) { st = { ctx: cv.getContext("2d"), fase: 0, last: t, pensar: 0 }; ondaEstado.set(cv, st); }
   const dt = Math.min(0.05, Math.max(0, t - st.last)); st.last = t;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const S = Math.round(cv.clientWidth * dpr);
-  if (!S) return;
-  if (cv.width !== S) { cv.width = S; cv.height = S; }
+  const W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+  if (!W || !H) return;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const g = st.ctx;
   g.globalCompositeOperation = "source-over";
-  g.clearRect(0, 0, S, S);
-  st.giro += dt * (m === "thinking" ? 1.6 : m === "speaking" ? 0.35 + lvl * 1.2 : m === "listening" ? 0.5 : 0.18);
-  st.mezcla += ((m === "thinking" ? 1 : 0) - st.mezcla) * Math.min(1, dt * 3);
-  const col = CINTA_COL[m] || CINTA_COL.idle;
-  const R = S * 0.5, cx = R, cy = R;
-  // halo suave detrás
-  const halo = g.createRadialGradient(cx, cy, 0, cx, cy, R * 0.9);
-  halo.addColorStop(0, `rgba(${col[0]},${0.10 + lvl * 0.25})`); halo.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = halo; g.fillRect(0, 0, S, S);
+  g.clearRect(0, 0, W, H);
+  st.fase += dt * (m === "thinking" ? 2.6 : m === "speaking" ? 1 + lvl * 2.5 : m === "listening" ? 1.3 : 0.7);
+  st.pensar += ((m === "thinking" ? 1 : 0) - st.pensar) * Math.min(1, dt * 3);
+  const col = ONDA_COL[m] || ONDA_COL.idle;
+  const cx = W / 2, cy = H / 2, RX = W / 2, RY = Math.min(H / 2, W * 0.32);
+  g.save(); g.translate(cx, cy); g.scale(RX / (H / 2), 1);
+  const halo = g.createRadialGradient(0, 0, 0, 0, 0, H / 2);
+  halo.addColorStop(0, `rgba(${col[0]},${0.16 + lvl * 0.25})`); halo.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = halo; g.fillRect(-H / 2, -H / 2, H, H); g.restore();
   g.globalCompositeOperation = "lighter";
-  const cs = Math.cos(st.giro), sn = Math.sin(st.giro);
-  const amp = (1 + lvl * 0.45) * escala, vel = m === "thinking" ? 1.8 : 1;
-  const tw = t * vel;
-  const punto = (u, v) => {
-    const y = (u - 0.5) * 1.62;
-    const ph = 6.283 * 1.15 * u + tw * 0.45;
-    const ccx = 0.3 * Math.sin(ph) * amp, ccz = 0.3 * Math.cos(ph);
-    const th = 6.283 * 1.05 * u - tw * 0.6 + lvl * Math.sin(t * 9 + u * 12) * 0.6;
-    const w = 0.4 * (0.25 + 0.75 * Math.sin(Math.PI * u)) * (1 + lvl * 0.5);
-    const ct = Math.cos(th), stt = Math.sin(th);
-    const px = ccx + v * w * ct, pz = ccz + v * w * stt, py = y + v * w * 0.3 * Math.sin(th * 0.7);
-    const x2 = px * cs - pz * sn, z2 = px * sn + pz * cs;
-    const kk = 1.5 / (2.1 - z2);
-    PT[0] = cx + (x2 - py * 0.18) * kk * R * 0.95; PT[1] = cy + py * kk * R * 0.95; PT[2] = kk; PT[3] = 0.45 + 0.55 * (z2 + 0.6) / 1.2;
+  const F = st.fase, amp = (1 + lvl * 0.9) * escala;
+  const punto = (x, v, L) => {
+    const fx = L.f * Math.PI * x;
+    const env = 0.55 + 0.45 * Math.cos(x * 1.3); // más alta en el centro
+    const y = L.y + L.a * amp * env * (Math.sin(fx + F * L.v * 2 + L.ph) + 0.35 * Math.sin(fx * 2.3 - F * 0.7 + L.ph))
+      + lvl * 0.06 * Math.sin(x * 9 + t * 11 + L.ph);
+    const tw = fx * 0.8 + F * 0.6 + L.ph; // giro del velo
+    const gr = L.g * env * (1 + lvl * 0.6);
+    const z = v * gr * Math.sin(tw);
+    PT[0] = cx + x * RX; PT[1] = cy + (y + v * gr * Math.cos(tw)) * RY; PT[2] = 0.55 + 0.45 * (z / (L.g + 0.001) + 1) / 2;
   };
-  // hilos de seda que dan forma al velo
-  g.lineWidth = 0.7 * dpr;
-  for (let h = 0; h < 18; h++) {
-    const v = -1 + (h / 17) * 2;
-    g.strokeStyle = `rgba(${Math.abs(v) > 0.85 ? col[1] : col[0]},${(0.05 + 0.13 * Math.pow(Math.abs(v), 3)) * (1 + lvl)})`;
+  // hilos que dibujan el velo de cada capa
+  g.lineWidth = 0.8 * dpr;
+  for (const L of CAPAS) for (let h = 0; h < 9; h++) {
+    const v = -1 + (h / 8) * 2;
+    g.strokeStyle = `rgba(${Math.abs(v) > 0.9 ? col[1] : col[0]},${(0.06 + 0.22 * Math.pow(Math.abs(v), 3)) * L.i * (1 + lvl)})`;
     g.beginPath();
-    for (let j = 0; j <= 70; j++) { punto(j / 70, v); if (j) g.lineTo(PT[0], PT[1]); else g.moveTo(PT[0], PT[1]); }
+    for (let j = 0; j <= 80; j++) { punto(-1.05 + j / 80 * 2.1, v, L); if (j) g.lineTo(PT[0], PT[1]); else g.moveTo(PT[0], PT[1]); }
     g.stroke();
   }
   for (let k = 0; k < 3; k++) {
     g.fillStyle = `rgb(${col[k]})`;
-    for (let i = 0; i < CINTA_N; i++) {
-      const p = CINTA[i];
-      if (p.c !== k) continue;
-      punto(p.u, p.v);
-      const brillo = 0.35 + 0.65 * Math.pow(Math.abs(p.v), 4) + 0.15 * Math.sin(t * 2.5 + p.ph);
-      g.globalAlpha = Math.max(0, Math.min(1, brillo * PT[3] * (0.85 + lvl * 0.5)));
-      const d = p.sz * dpr * PT[2] * (1 + lvl * 0.3);
+    for (let i = 0; i < ONDA_N; i++) {
+      const p = ONDA[i];
+      if (p.k !== k) continue;
+      const L = CAPAS[p.c];
+      punto(p.x, p.v, L);
+      const borde = 1 - Math.min(1, Math.max(0, Math.abs(p.x) - 0.75) * 3); // se apaga en los extremos
+      const brillo = (0.45 + 0.8 * Math.pow(Math.abs(p.v), 4) + 0.15 * Math.sin(t * 2.5 + p.ph)) * L.i * borde;
+      g.globalAlpha = Math.max(0, Math.min(1, brillo * PT[2] * (0.9 + lvl * 0.6)));
+      const d = p.sz * dpr * (1 + lvl * 0.3);
       g.fillRect(PT[0] - d / 2, PT[1] - d / 2, d, d);
     }
   }
-  g.globalAlpha = 1;
-  // polvo y destellos que flotan alrededor
   for (const q of POLVO) {
-    q.y -= dt * q.sp * (1 + lvl * 3 + st.mezcla * 2);
-    if (q.y < -1.05) { q.y = 1.05; q.x = Math.random() * 2 - 1; }
-    const a = (0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.7 + q.ph))) * (1 - Math.min(1, Math.hypot(q.x, q.y) * 0.75));
-    if (a <= 0) continue;
+    q.x += dt * q.sp * (1 + lvl * 3 + st.pensar * 2);
+    if (q.x > 1.05) { q.x = -1.05; q.y = Math.random() * 2 - 1; }
+    const a = (0.2 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.7 + q.ph))) * (1 - Math.abs(q.y) * 0.6);
     g.globalAlpha = a; g.fillStyle = `rgb(${col[q.c]})`;
-    g.beginPath(); g.arc(cx + q.x * R * 0.95, cy + q.y * R * 0.95, q.sz * dpr * (0.6 + q.z), 0, 6.283); g.fill();
+    g.beginPath(); g.arc(cx + q.x * RX, cy + q.y * RY * 1.2, q.sz * dpr * (0.6 + q.z), 0, 6.283); g.fill();
   }
   g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
 }
