@@ -39,7 +39,7 @@
   <!-- Acceso -->
   <div id="login" class="overlay hidden">
     <form id="loginForm" class="login-box">
-      <img src="/core.webp" alt="" class="login-core">
+      <canvas id="loginCore" class="login-core" aria-hidden="true"></canvas>
       <h1>D.A.N.</h1>
       <p class="sub">DOTICS // NANS INTEGRATED SYSTEM</p>
       <input id="codigo" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Tu código de técnico" required>
@@ -64,15 +64,10 @@
 
   <main>
     <section id="stage" class="stage idle" aria-label="Núcleo de DAN">
-      <div class="hud"></div>
-      <svg class="rings" viewBox="0 0 100 100" aria-hidden="true">
-        <circle class="r1" cx="50" cy="50" r="27" />
-        <circle class="r2" cx="50" cy="50" r="30.5" />
-        <circle class="r3" cx="50" cy="50" r="34" />
-      </svg>
       <canvas id="links" class="links" aria-hidden="true"></canvas>
       <div class="ripple"></div>
-      <img id="core" class="core" src="/core.webp" alt="">
+      <canvas id="core" class="core" aria-hidden="true"></canvas>
+      <div class="dan-marca" aria-hidden="true">D·A·N</div>
       <div id="stateLabel" class="state-label">SYSTEM ONLINE // EN ESPERA</div>
     </section>
 

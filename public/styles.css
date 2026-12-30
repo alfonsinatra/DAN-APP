@@ -32,13 +32,11 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 /* Núcleo */
 .stage { position: relative; width: var(--stage); height: var(--stage); margin: 0 auto; flex-shrink: 0; transition: height .3s, width .3s; }
 body.typing .stage { --stage: min(60vw, 26vh); }
-.hud { position: absolute; inset: 0; background: url(/fondo.webp) center / cover no-repeat; opacity: .95;
-  -webkit-mask-image: radial-gradient(circle, #000 60%, transparent 72%); mask-image: radial-gradient(circle, #000 60%, transparent 72%); }
-.core { position: absolute; left: 28.7%; top: 28.7%; width: 42.6%; height: 42.6%; border-radius: 50%;
-  transform: rotate(var(--rot, 0deg)) scale(var(--scale, 1));
-  filter: drop-shadow(0 0 calc(8px + var(--glow, 0) * 30px) rgba(92, 200, 255, calc(.35 + var(--glow, 0) * .6)))
-          hue-rotate(var(--hue, 0deg)) brightness(calc(1 + var(--glow, 0) * .35));
-  will-change: transform, filter; user-select: none; -webkit-user-drag: none; }
+.core { position: absolute; left: -4%; top: -6%; width: 108%; height: 108%; user-select: none; cursor: pointer; }
+.dan-marca { position: absolute; left: 0; right: 0; bottom: 10%; text-align: center; font-size: 17px; font-weight: 700; letter-spacing: .45em; color: #eaf6ff;
+  text-shadow: 0 0 10px rgba(92,200,255,.9), 0 0 2px #fff; pointer-events: none; }
+.dan-marca::first-letter { color: var(--orange); text-shadow: 0 0 10px rgba(255,154,60,.9); }
+body.reading .dan-marca, body.typing .dan-marca, body.con-panel .dan-marca { display: none; }
 .links { position: absolute; left: -12%; top: -12%; width: 124%; height: 124%; pointer-events: none; }
 .rings { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .rings circle { fill: none; stroke-linecap: round; transform-origin: 50px 50px; }
@@ -99,7 +97,7 @@ body.typing .stage { --stage: min(60vw, 26vh); }
 .overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at 50% 30%, #0b2140, var(--bg) 70%); }
 .login-box { width: min(88vw, 340px); display: flex; flex-direction: column; gap: 12px; text-align: center; }
-.login-core { width: 150px; height: 150px; margin: 0 auto; animation: breathe 4s ease-in-out infinite; filter: drop-shadow(0 0 18px rgba(92,200,255,.6)); }
+.login-core { display: block; width: 170px; height: 170px; margin: 0 auto; }
 @keyframes breathe { 50% { transform: scale(1.04); } }
 .login-box h1 { margin: 0; letter-spacing: .3em; color: var(--blue-soft); text-shadow: 0 0 12px rgba(92, 200, 255, .8); }
 .login-box .sub { margin: 0 0 8px; font-size: 11px; letter-spacing: .2em; color: var(--muted); }
